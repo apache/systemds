@@ -321,7 +321,7 @@ public class SparsityOptimizer {
 			inputMetaAvail &= ec.containsVariable(currentHop.getName());
 			if(inputMetaAvail) {
 				MatrixObject mo = ec.getMatrixObject(currentHop.getName());
-				if(!(inputMetaAvail &= mo.isPartitioned()))
+				if((inputMetaAvail &= !mo.hasRDDHandle()))
 					sketchArray[counter] =_estim.getInputMMNode(mo.acquireReadAndRelease());
 			}
 			else

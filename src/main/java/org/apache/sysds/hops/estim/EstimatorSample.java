@@ -63,7 +63,7 @@ public class EstimatorSample extends SparsityEstimator
 	}
 	
 	@Override
-	public DataCharacteristics estim(MMNode root) {
+	public SparsityInformation estim(MMNode root) {
 		LOG.warn("Recursive estimates not supported by EstimatorSample, falling back to EstimatorBasicAvg.");
 		return new EstimatorBasicAvg().estim(root);
 	}

@@ -22,12 +22,11 @@ package org.apache.sysds.hops.estim;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.NotImplementedException;
 import org.apache.sysds.hops.OptimizerUtils;
+import org.apache.sysds.hops.estim.EstimatorBasicAvg.ScalarSparsity;
 import org.apache.sysds.runtime.data.DenseBlock;
 import org.apache.sysds.runtime.data.SparseBlock;
 import org.apache.sysds.runtime.matrix.data.LibMatrixAgg;
 import org.apache.sysds.runtime.matrix.data.MatrixBlock;
-import org.apache.sysds.runtime.meta.DataCharacteristics;
-import org.apache.sysds.runtime.meta.MatrixCharacteristics;
 
 import java.util.Arrays;
 import java.util.Random;
@@ -56,11 +55,11 @@ public class EstimatorMatrixHistogram extends SparsityEstimator
 	}
 	
 	@Override
-	public DataCharacteristics estim(MMNode root) {
+	public SparsityInformation estim(MMNode root) {
 		return estim(root, true);
 	}
 	
-	public DataCharacteristics estim(MMNode root, boolean topLevel) {
+	public SparsityInformation estim(MMNode root, boolean topLevel) {
 		SparsityInformation outSpInfo = root.getSparsityInformation();
 		if(outSpInfo == null) {
 			//NOTE: not estimateInputs due to handling of topLevel
@@ -70,8 +69,7 @@ public class EstimatorMatrixHistogram extends SparsityEstimator
 			//estimate output sparsity based on input histograms
 			double ret = estimIntern(h1, h2, root.getOp(), root.getMisc());
 			if( topLevel ) { //fast-path final result
-				return MatrixHistogram.deriveOutputCharacteristics(
-					h1, h2, ret, root.getOp(), root.getMisc());
+				return MatrixHistogram.deriveOutputSparsity(h1, h2, ret, root.getOp(), root.getMisc());
 			}
 			
 			//sketch propagation for intermediates other than final result
@@ -81,7 +79,7 @@ public class EstimatorMatrixHistogram extends SparsityEstimator
 				.deriveOutputHistogram(h1, h2, ret, root.getOp(), root.getMisc());
 			root.setSparsityInformation(outSpInfo);
 		}
-		return root.setDataCharacteristics(outSpInfo.deriveDataCharacteristics());
+		return outSpInfo;
 	}
 	
 	@Override 
@@ -379,38 +377,32 @@ public class EstimatorMatrixHistogram extends SparsityEstimator
 					throw new NotImplementedException();
 			}
 		}
-		
-		public static DataCharacteristics deriveOutputCharacteristics(MatrixHistogram h1, MatrixHistogram h2, double spOut, OpCode op, long[] misc) {
+
+		public static SparsityInformation deriveOutputSparsity(MatrixHistogram h1, MatrixHistogram h2, double spOut, OpCode op, long[] misc) {
 			switch(op) {
 				case MM:
-					return new MatrixCharacteristics(h1.getNumRows(), h2.getNumColumns(),
-						OptimizerUtils.getNnz(h1.getNumRows(), h2.getNumColumns(), spOut));
+					return new ScalarSparsity(h1.getNumRows(), h2.getNumColumns(), spOut);
 				case MULT:
 				case PLUS:
 				case NEQZERO:
 				case EQZERO:
-					return new MatrixCharacteristics(h1.getNumRows(), h1.getNumColumns(),
-						OptimizerUtils.getNnz(h1.getNumRows(), h1.getNumColumns(), spOut));
+					return new ScalarSparsity(h1.getNumRows(), h1.getNumColumns(), spOut);
 				case RBIND:
-					return new MatrixCharacteristics(h1.getNumRows()+h2.getNumRows(), h1.getNumColumns(),
-						OptimizerUtils.getNnz(h1.getNumRows()+h2.getNumRows(), h1.getNumColumns(), spOut));
+					return new ScalarSparsity(h1.getNumRows()+h2.getNumRows(), h1.getNumColumns(), spOut);
 				case CBIND:
-					return new MatrixCharacteristics(h1.getNumRows(), h1.getNumColumns()+h2.getNumColumns(),
-						OptimizerUtils.getNnz(h1.getNumRows(), h1.getNumColumns()+h2.getNumColumns(), spOut));
+					return new ScalarSparsity(h1.getNumRows(), h1.getNumColumns()+h2.getNumColumns(), spOut);
 				case DIAG:
 					int ncol = h1.getNumColumns()==1 ? h1.getNumRows() : 1;
-					return new MatrixCharacteristics(h1.getNumRows(), ncol,
-						OptimizerUtils.getNnz(h1.getNumRows(), ncol, spOut));
+					return new ScalarSparsity(h1.getNumRows(), ncol, spOut);
 				case TRANS:
-					return new MatrixCharacteristics(h1.getNumColumns(), h1.getNumRows(), h1.getNnz());
+					return new ScalarSparsity(h1.getNumColumns(), h1.getNumRows(), h1.getAvgSparsity());
 				case RESHAPE:
-					return new MatrixCharacteristics((int)misc[0], (int)misc[1],
-						OptimizerUtils.getNnz((int)misc[0], (int)misc[1], spOut));
+					return new ScalarSparsity((int)misc[0], (int)misc[1], spOut);
 				default:
 					throw new NotImplementedException();
 			}
 		}
-		
+
 		@SuppressWarnings("unused")
 		private static MatrixHistogram deriveMMHistogram(MatrixHistogram h1, MatrixHistogram h2, double spOut) {
 			//exact propagation if lhs or rhs full diag

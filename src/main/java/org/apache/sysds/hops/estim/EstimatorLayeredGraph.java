@@ -26,7 +26,6 @@ import org.apache.sysds.hops.OptimizerUtils;
 import org.apache.sysds.runtime.data.DenseBlock;
 import org.apache.sysds.runtime.data.SparseBlock;
 import org.apache.sysds.runtime.matrix.data.MatrixBlock;
-import org.apache.sysds.runtime.meta.DataCharacteristics;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -62,7 +61,7 @@ public class EstimatorLayeredGraph extends SparsityEstimator {
 	}
 	
 	@Override
-	public DataCharacteristics estim(MMNode root) {
+	public SparsityInformation estim(MMNode root) {
 		//List<MatrixBlock> leafs = getMatrices(root, new ArrayList<>());
 		//List<OpCode> ops = getOps(root, new ArrayList<>());
 		//List<LayeredGraph> LGs = new ArrayList<>();
@@ -70,7 +69,7 @@ public class EstimatorLayeredGraph extends SparsityEstimator {
 		if(outSpInfo == null) {
 			outSpInfo = traverse(root);
 		}
-		return root.setDataCharacteristics(outSpInfo.deriveDataCharacteristics());
+		return outSpInfo;
 	}
 
 	public LayeredGraph traverse(MMNode node) {

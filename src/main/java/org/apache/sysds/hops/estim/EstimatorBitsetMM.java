@@ -25,7 +25,6 @@ import org.apache.sysds.hops.OptimizerUtils;
 import org.apache.sysds.runtime.data.DenseBlock;
 import org.apache.sysds.runtime.data.SparseBlock;
 import org.apache.sysds.runtime.matrix.data.MatrixBlock;
-import org.apache.sysds.runtime.meta.DataCharacteristics;
 import org.apache.sysds.utils.stats.InfrastructureAnalyzer;
 
 import java.util.BitSet;
@@ -55,7 +54,7 @@ public class EstimatorBitsetMM extends SparsityEstimator
 	}
 	
 	@Override
-	public DataCharacteristics estim(MMNode root) {
+	public SparsityInformation estim(MMNode root) {
 		SparsityInformation outSpInfo = root.getSparsityInformation();
 		if(outSpInfo == null) {
 			BitsetMatrix m1Map = getCachedSparsityInformation(root.getLeft());
@@ -64,7 +63,7 @@ public class EstimatorBitsetMM extends SparsityEstimator
 			outSpInfo = estimInternal(m1Map, m2Map, root.getOp());
 			root.setSparsityInformation(outSpInfo); // memorize boolean matrix
 		}
-		return root.setDataCharacteristics(outSpInfo.deriveDataCharacteristics());
+		return outSpInfo;
 	}
 
 	@Override

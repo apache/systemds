@@ -25,7 +25,6 @@ import org.apache.sysds.runtime.data.DenseBlock;
 import org.apache.sysds.runtime.data.SparseBlock;
 import org.apache.sysds.runtime.matrix.data.LibMatrixReorg;
 import org.apache.sysds.runtime.matrix.data.MatrixBlock;
-import org.apache.sysds.runtime.meta.DataCharacteristics;
 import org.apache.sysds.runtime.util.UtilFunctions;
 
 /**
@@ -54,7 +53,7 @@ public class EstimatorDensityMap extends SparsityEstimator
 	}
 	
 	@Override
-	public DataCharacteristics estim(MMNode root) {
+	public SparsityInformation estim(MMNode root) {
 		SparsityInformation outSpInfo = root.getSparsityInformation();
 		if(outSpInfo == null) {
 			DensityMap m1Map = getCachedSparsityInformation(root.getLeft());
@@ -64,7 +63,7 @@ public class EstimatorDensityMap extends SparsityEstimator
 			outSpInfo = estimIntern(m1Map, m2Map, root.getOp());
 			root.setSparsityInformation(outSpInfo); //memoize density map
 		}
-		return root.setDataCharacteristics(outSpInfo.deriveDataCharacteristics());
+		return outSpInfo;
 	}
 
 	@Override

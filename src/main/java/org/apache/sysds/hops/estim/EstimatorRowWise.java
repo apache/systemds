@@ -26,7 +26,6 @@ import org.apache.sysds.runtime.data.DenseBlock;
 import org.apache.sysds.runtime.data.SparseBlock;
 import org.apache.sysds.runtime.data.SparseRow;
 import org.apache.sysds.runtime.matrix.data.MatrixBlock;
-import org.apache.sysds.runtime.meta.DataCharacteristics;
 
 import java.util.Arrays;
 import java.util.stream.DoubleStream;
@@ -41,13 +40,13 @@ import java.util.stream.IntStream;
  */
 public class EstimatorRowWise extends SparsityEstimator {
 	@Override
-	public DataCharacteristics estim(MMNode root) {
+	public SparsityInformation estim(MMNode root) {
 		SparsityInformation outSpInfo = root.getSparsityInformation();
 		if(outSpInfo == null) {
 			estimInternChain(root);
 			outSpInfo = root.getSparsityInformation();
 		}
-		return root.setDataCharacteristics(outSpInfo.deriveDataCharacteristics());
+		return outSpInfo;
 	}
 
 	@Override
@@ -274,8 +273,8 @@ public class EstimatorRowWise extends SparsityEstimator {
 	private RowwiseSparsity estimInternCBind(RowwiseSparsity rsM1, RowwiseSparsity rsM2) {
 		RowwiseSparsity rsOut = new RowwiseSparsity(rsM1.getNumRows(), rsM1.getNumColumns() + rsM2.getNumColumns());
 		for(int idx = 0; idx < rsOut.getNumRows(); idx++) {
-			rsOut.set(idx, (rsM1.getNumColumns() * rsM1.get(idx))
-				+ (rsM2.getNumColumns() * rsM2.get(idx)) / rsOut.getNumColumns());
+			rsOut.set(idx, ((rsM1.getNumColumns() * rsM1.get(idx)) + (rsM2.getNumColumns() * rsM2.get(idx))) /
+				rsOut.getNumColumns());
 		}
 		return rsOut;
 	}

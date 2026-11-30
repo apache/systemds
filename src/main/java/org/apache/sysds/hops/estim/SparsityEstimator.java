@@ -54,9 +54,9 @@ public abstract class SparsityEstimator
 	 * for the given operator graph of a single root node.
 	 * 
 	 * @param root DAG root node
-	 * @return output data characteristics
+	 * @return output sparsity information
 	 */
-	public abstract DataCharacteristics estim(MMNode root);
+	public abstract SparsityInformation estim(MMNode root);
 	
 	
 	/**

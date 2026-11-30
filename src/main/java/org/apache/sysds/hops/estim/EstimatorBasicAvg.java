@@ -22,7 +22,6 @@ package org.apache.sysds.hops.estim;
 import org.apache.commons.lang3.NotImplementedException;
 import org.apache.sysds.hops.OptimizerUtils;
 import org.apache.sysds.runtime.matrix.data.MatrixBlock;
-import org.apache.sysds.runtime.meta.DataCharacteristics;
 
 /**
  * Basic average case estimator for matrix sparsity:
@@ -31,7 +30,7 @@ import org.apache.sysds.runtime.meta.DataCharacteristics;
 public class EstimatorBasicAvg extends SparsityEstimator
 {
 	@Override
-	public DataCharacteristics estim(MMNode root) {
+	public SparsityInformation estim(MMNode root) {
 		SparsityInformation outSparsity = root.getSparsityInformation();
 		if(outSparsity == null) {
 			ScalarSparsity leftSparsity = getCachedSparsityInformation(root.getLeft());
@@ -40,7 +39,7 @@ public class EstimatorBasicAvg extends SparsityEstimator
 			outSparsity = estimIntern(leftSparsity, rightSparsity, root.getOp());
 			root.setSparsityInformation(outSparsity);
 		}
-		return root.setDataCharacteristics(outSparsity.deriveDataCharacteristics());
+		return outSparsity;
 	}
 
 	@Override

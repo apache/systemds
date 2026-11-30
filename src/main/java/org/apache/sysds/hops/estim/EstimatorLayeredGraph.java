@@ -66,8 +66,11 @@ public class EstimatorLayeredGraph extends SparsityEstimator {
 		//List<MatrixBlock> leafs = getMatrices(root, new ArrayList<>());
 		//List<OpCode> ops = getOps(root, new ArrayList<>());
 		//List<LayeredGraph> LGs = new ArrayList<>();
-		LayeredGraph ret = traverse(root);
-		return root.setDataCharacteristics(ret.deriveDataCharacteristics());
+		SparsityInformation outSpInfo = root.getSparsityInformation();
+		if(outSpInfo == null) {
+			outSpInfo = traverse(root);
+		}
+		return root.setDataCharacteristics(outSpInfo.deriveDataCharacteristics());
 	}
 
 	public LayeredGraph traverse(MMNode node) {

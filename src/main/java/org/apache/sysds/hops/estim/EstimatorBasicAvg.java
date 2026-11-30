@@ -32,11 +32,14 @@ public class EstimatorBasicAvg extends SparsityEstimator
 {
 	@Override
 	public DataCharacteristics estim(MMNode root) {
-		ScalarSparsity leftSparsity = getCachedSparsityInformation(root.getLeft());
-		ScalarSparsity rightSparsity = getCachedSparsityInformation(root.getRight());
+		SparsityInformation outSparsity = root.getSparsityInformation();
+		if(outSparsity == null) {
+			ScalarSparsity leftSparsity = getCachedSparsityInformation(root.getLeft());
+			ScalarSparsity rightSparsity = getCachedSparsityInformation(root.getRight());
 
-		ScalarSparsity outSparsity = estimIntern(leftSparsity, rightSparsity, root.getOp());
-		root.setSparsityInformation(outSparsity);
+			outSparsity = estimIntern(leftSparsity, rightSparsity, root.getOp());
+			root.setSparsityInformation(outSparsity);
+		}
 		return root.setDataCharacteristics(outSparsity.deriveDataCharacteristics());
 	}
 

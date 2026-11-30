@@ -42,10 +42,12 @@ import java.util.stream.IntStream;
 public class EstimatorRowWise extends SparsityEstimator {
 	@Override
 	public DataCharacteristics estim(MMNode root) {
-		estimInternChain(root);
-
-		DataCharacteristics outputCharacteristics = root.getSparsityInformation().deriveDataCharacteristics();
-		return root.setDataCharacteristics(outputCharacteristics);
+		SparsityInformation outSpInfo = root.getSparsityInformation();
+		if(outSpInfo == null) {
+			estimInternChain(root);
+			outSpInfo = root.getSparsityInformation();
+		}
+		return root.setDataCharacteristics(outSpInfo.deriveDataCharacteristics());
 	}
 
 	@Override

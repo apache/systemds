@@ -61,24 +61,27 @@ public class EstimatorMatrixHistogram extends SparsityEstimator
 	}
 	
 	public DataCharacteristics estim(MMNode root, boolean topLevel) {
-		//NOTE: not estimateInputs due to handling of topLevel
-		MatrixHistogram h1 = getCachedSparsityInformation(root.getLeft());
-		MatrixHistogram h2 = getCachedSparsityInformation(root.getRight());
-		
-		//estimate output sparsity based on input histograms
-		double ret = estimIntern(h1, h2, root.getOp(), root.getMisc());
-		if( topLevel ) { //fast-path final result
-			return MatrixHistogram.deriveOutputCharacteristics(
-				h1, h2, ret, root.getOp(), root.getMisc());
+		SparsityInformation outSpInfo = root.getSparsityInformation();
+		if(outSpInfo == null) {
+			//NOTE: not estimateInputs due to handling of topLevel
+			MatrixHistogram h1 = getCachedSparsityInformation(root.getLeft());
+			MatrixHistogram h2 = getCachedSparsityInformation(root.getRight());
+			
+			//estimate output sparsity based on input histograms
+			double ret = estimIntern(h1, h2, root.getOp(), root.getMisc());
+			if( topLevel ) { //fast-path final result
+				return MatrixHistogram.deriveOutputCharacteristics(
+					h1, h2, ret, root.getOp(), root.getMisc());
+			}
+			
+			//sketch propagation for intermediates other than final result
+			if( h2 != null && root.getRight() != null )
+				h2.setData(root.getRight().isLeaf() ? root.getRight().getData() : null);
+			outSpInfo = MatrixHistogram
+				.deriveOutputHistogram(h1, h2, ret, root.getOp(), root.getMisc());
+			root.setSparsityInformation(outSpInfo);
 		}
-		
-		//sketch propagation for intermediates other than final result
-		if( h2 != null && root.getRight() != null )
-			h2.setData(root.getRight().isLeaf() ? root.getRight().getData() : null);
-		MatrixHistogram outMap = MatrixHistogram
-			.deriveOutputHistogram(h1, h2, ret, root.getOp(), root.getMisc());
-		root.setSparsityInformation(outMap);
-		return root.setDataCharacteristics(outMap.deriveDataCharacteristics());
+		return root.setDataCharacteristics(outSpInfo.deriveDataCharacteristics());
 	}
 	
 	@Override 

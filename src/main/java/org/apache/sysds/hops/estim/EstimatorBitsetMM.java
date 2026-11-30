@@ -56,12 +56,15 @@ public class EstimatorBitsetMM extends SparsityEstimator
 	
 	@Override
 	public DataCharacteristics estim(MMNode root) {
-		BitsetMatrix m1Map = getCachedSparsityInformation(root.getLeft());
-		BitsetMatrix m2Map = getCachedSparsityInformation(root.getRight());
-		
-		BitsetMatrix outMap = estimInternal(m1Map, m2Map, root.getOp());
-		root.setSparsityInformation(outMap); // memorize boolean matrix
-		return root.setDataCharacteristics(outMap.deriveDataCharacteristics());
+		SparsityInformation outSpInfo = root.getSparsityInformation();
+		if(outSpInfo == null) {
+			BitsetMatrix m1Map = getCachedSparsityInformation(root.getLeft());
+			BitsetMatrix m2Map = getCachedSparsityInformation(root.getRight());
+			
+			outSpInfo = estimInternal(m1Map, m2Map, root.getOp());
+			root.setSparsityInformation(outSpInfo); // memorize boolean matrix
+		}
+		return root.setDataCharacteristics(outSpInfo.deriveDataCharacteristics());
 	}
 
 	@Override

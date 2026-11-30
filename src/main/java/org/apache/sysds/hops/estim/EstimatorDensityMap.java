@@ -55,13 +55,16 @@ public class EstimatorDensityMap extends SparsityEstimator
 	
 	@Override
 	public DataCharacteristics estim(MMNode root) {
-		DensityMap m1Map = getCachedSparsityInformation(root.getLeft());
-		DensityMap m2Map = getCachedSparsityInformation(root.getRight());
-		
-		//estimate output density map and sparsity
-		DensityMap outMap = estimIntern(m1Map, m2Map, root.getOp());
-		root.setSparsityInformation(outMap); //memoize density map
-		return root.setDataCharacteristics(outMap.deriveDataCharacteristics());
+		SparsityInformation outSpInfo = root.getSparsityInformation();
+		if(outSpInfo == null) {
+			DensityMap m1Map = getCachedSparsityInformation(root.getLeft());
+			DensityMap m2Map = getCachedSparsityInformation(root.getRight());
+			
+			//estimate output density map and sparsity
+			outSpInfo = estimIntern(m1Map, m2Map, root.getOp());
+			root.setSparsityInformation(outSpInfo); //memoize density map
+		}
+		return root.setDataCharacteristics(outSpInfo.deriveDataCharacteristics());
 	}
 
 	@Override

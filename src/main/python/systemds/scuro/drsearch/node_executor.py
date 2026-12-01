@@ -43,6 +43,7 @@ from systemds.scuro.drsearch.node_scheduler import MemoryAwareNodeScheduler
 from systemds.scuro.drsearch.representation_dag import (
     RepresentationDag,
     RepresentationNode,
+    apply_aggregated_representation,
 )
 from systemds.scuro.drsearch.task import PerformanceMeasure
 from systemds.scuro.models.fused_mlp import (
@@ -296,7 +297,7 @@ def _execute_node_worker(node, input_mods: List[Any], gpu_id: Optional[int]):
             elif isinstance(node_operation, DimensionalityReduction):
                 return input_mods[0].dimensionality_reduction(node_operation)
             elif isinstance(node_operation, AggregatedRepresentation):
-                return node_operation.transform(input_mods[0])
+                return apply_aggregated_representation(input_mods[0], node_operation)
             elif isinstance(node_operation, UnimodalRepresentation):
                 pushdown_config = node.parameters.get("_pushdown_aggregation", None)
                 agg = (

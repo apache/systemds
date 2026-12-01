@@ -27,6 +27,7 @@ _EXPORT_GROUPS = (
     ("dataloader.video_loader", "VideoLoader"),
     ("dataloader.text_loader", "TextLoader"),
     ("dataloader.json_loader", "JSONLoader"),
+    ("dataloader.ocr_loader", "OCRLoader"),
     ("dataloader.tabular_loader", "TabularLoader"),
     (
         "representations.representation",
@@ -132,6 +133,7 @@ __all__ = [
     "AudioLoader",
     "VideoLoader",
     "TextLoader",
+    "OCRLoader",
     "Representation",
     "Aggregation",
     "AggregatedRepresentation",

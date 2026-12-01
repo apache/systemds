@@ -99,9 +99,12 @@ class TimeseriesLoader(BaseLoader):
         else:
             for i, index in enumerate(self.indices):
                 self.metadata.append(
-                    self.modality_type.create_metadata(
-                        self.signal_names, data[i], self.sampling_rate
-                    )
+                    {
+                        **self.modality_type.create_metadata(
+                            self.signal_names, data[i], self.sampling_rate
+                        ),
+                        "file": file,
+                    }
                 )
                 self.data.append(data[i])
 

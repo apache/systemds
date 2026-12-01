@@ -26,6 +26,7 @@ import java.util.List;
 import org.apache.commons.lang3.mutable.MutableInt;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
+import org.apache.sysds.common.Types.ExecType;
 import org.apache.sysds.common.Types.OpOpData;
 import org.apache.sysds.conf.ConfigurationManager;
 import org.apache.sysds.conf.DMLConfig;
@@ -316,15 +317,15 @@ public class SparsityOptimizer {
 		for(int counter = 0; counter < chain.size(); counter++) {
 			Hop currentHop = chain.get(counter);
 			inputMetaAvail &= currentHop.isMatrix();
-			inputMetaAvail &= !currentHop.isFederated();
-			// inputMetaAvail &= (currentHop.getNnz() != -1);
+			inputMetaAvail &= currentHop.getExecType() == ExecType.CP;
 			inputMetaAvail &= ec.containsVariable(currentHop.getName());
 			if(inputMetaAvail) {
 				MatrixObject mo = ec.getMatrixObject(currentHop.getName());
 				sketchArray[counter] =_estim.getInputMMNode(mo.acquireReadAndRelease());
 			}
-			else
+			else {
 				break;
+			}
 		}
 
 		return inputMetaAvail;

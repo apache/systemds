@@ -197,7 +197,6 @@ public class EstimatorRowWise extends SparsityEstimator {
 			}
 		}
 		node.setSparsityInformation(rsOut);
-		node.setDataCharacteristics(node.getSparsityInformation().deriveDataCharacteristics());
 		return rsOut;
 	}
 

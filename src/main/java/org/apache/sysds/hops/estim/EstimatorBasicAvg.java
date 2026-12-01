@@ -64,7 +64,7 @@ public class EstimatorBasicAvg extends SparsityEstimator
 		if(node.isLeaf() && node.getSparsityInformation() == null) {
 			if(node.getData() != null)
 				node.setSparsityInformation(new ScalarSparsity(node.getData()));
-			else if(node.getDataCharacteristics() != null)
+			else if(node.getDataCharacteristics() != null && node.getDataCharacteristics().getSparsity() != -1)
 				node.setSparsityInformation(new ScalarSparsity((int)node.getDataCharacteristics().getRows(),
 					(int)node.getDataCharacteristics().getCols(), node.getDataCharacteristics().getSparsity()));
 		}

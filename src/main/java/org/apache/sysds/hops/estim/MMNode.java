@@ -130,6 +130,8 @@ public class MMNode
 	
 	public void setSparsityInformation(SparsityInformation spInfo) {
 		_sparsity_info = spInfo;
+		if(spInfo != null)
+			setDataCharacteristics(spInfo.deriveDataCharacteristics());
 	}
 	
 	public SparsityInformation getSparsityInformation() {

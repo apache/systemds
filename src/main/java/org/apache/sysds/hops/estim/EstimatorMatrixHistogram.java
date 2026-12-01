@@ -356,11 +356,7 @@ public class EstimatorMatrixHistogram extends SparsityEstimator
 				IntStream.range(0, getNumRows()).mapToLong(i-> rNnz[i]).sum() :
 				IntStream.range(0, getNumColumns()).mapToLong(i-> cNnz[i]).sum();
 		}
-		
-		public void setData(MatrixBlock mb) {
-			_data = mb;
-		}
-		
+
 		public static MatrixHistogram deriveOutputHistogram(MatrixHistogram h1, MatrixHistogram h2, double spOut, OpCode op, long[] misc) {
 			switch(op) {
 				case MM:      return deriveMMHistogram(h1, h2, spOut);

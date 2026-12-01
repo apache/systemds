@@ -200,6 +200,25 @@ class TestDataLoadersLoadFromFiles(unittest.TestCase):
         self.assertEqual(stats.max_height, 120)
         self.assertEqual(stats.max_channels, 3)
 
+    def test_loaders_record_source_file_in_metadata(self):
+        for loader_class, modality_type in [
+            (AudioLoader, ModalityType.AUDIO),
+            (VideoLoader, ModalityType.VIDEO),
+            (TextLoader, ModalityType.TEXT),
+            (ImageLoader, ModalityType.IMAGE),
+        ]:
+            with self.subTest(loader=loader_class.__name__):
+                loader = loader_class(
+                    self.data_generator.get_modality_path(modality_type),
+                    self.data_generator.indices,
+                )
+                _, metadata = loader.load()
+
+                self.assertEqual(
+                    [md["file"] for md in metadata],
+                    loader.get_file_names(self.data_generator.indices),
+                )
+
     # def test_timeseries_loader_loads_all_instances(self):
     #     loader = TimeseriesLoader(
     #         self.data_generator.get_modality_path(ModalityType.TIMESERIES),
@@ -225,6 +244,40 @@ class TestDataLoadersLoadFromFiles(unittest.TestCase):
     #     self.assertEqual(stats.num_instances, 2)
     #     self.assertEqual(stats.max_length, 10)
     #     self.assertEqual(stats.num_signals, 2)
+
+
+class TestChunkedDataLoaders(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.test_file_path = "test_chunked_data"
+        cls.data_generator = setup_data(
+            [ModalityType.VIDEO, ModalityType.IMAGE], 2, cls.test_file_path
+        )
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.test_file_path)
+
+    def test_chunked_loaders_record_source_file_in_metadata(self):
+        for loader_class, modality_type in [
+            (VideoLoader, ModalityType.VIDEO),
+            (ImageLoader, ModalityType.IMAGE),
+        ]:
+            with self.subTest(loader=loader_class.__name__):
+                loader = loader_class(
+                    self.data_generator.get_modality_path(modality_type),
+                    self.data_generator.indices,
+                    chunk_size=1,
+                )
+                files = [
+                    md["file"]
+                    for _, metadata, _ in loader.iter_loaded_chunks()
+                    for md in metadata
+                ]
+
+                self.assertEqual(
+                    files, loader.get_file_names(self.data_generator.indices)
+                )
 
 
 class TestJSONLoaderFields(unittest.TestCase):
@@ -256,6 +309,15 @@ class TestJSONLoaderFields(unittest.TestCase):
         data, _ = loader.load()
         self.assertEqual(data, ["a b utt 0", "a b utt 1"])
         self.assertEqual(loader.stats.max_length, len("a b utt 0"))
+
+    def test_metadata_keeps_record_and_references_file_and_index(self):
+        _, metadata = JSONLoader(self.json_path, self.indices, "utterance").load()
+
+        self.assertEqual([md["utterance"] for md in metadata], ["utt 0", "utt 1"])
+        self.assertEqual(
+            [(md["file"], md["file_idx"]) for md in metadata],
+            [(self.json_path, "0"), (self.json_path, "1")],
+        )
 
 
 if __name__ == "__main__":

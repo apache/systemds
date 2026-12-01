@@ -56,18 +56,19 @@ def _connect(graph, start_id, to_id, matching, name="op"):
     start.edges.append(AlignmentEdge(start, to, name, matching, start_id, to_id))
 
 
-class TestAlignmentGraph(unittest.TestCase):
-    def _chain_graph(self):
-        # Groups 1 -> 2 -> 3, where group 1 also contains modality 4.
-        graph = AlignmentGraph(
-            [[_Modality(1), _Modality(4)], [_Modality(2)], [_Modality(3)]]
-        )
-        _connect(graph, 1, 2, [Match(0, 1, 0.5), Match(1, 0, 0.5)])
-        _connect(graph, 2, 3, [Match(0, 0, 1.0), Match(1, None, float("inf"))])
-        return graph
+def _chain_graph():
+    # Groups 1 -> 2 -> 3, where group 1 also contains modality 4.
+    graph = AlignmentGraph(
+        [[_Modality(1), _Modality(4)], [_Modality(2)], [_Modality(3)]]
+    )
+    _connect(graph, 1, 2, [Match(0, 1, 0.5), Match(1, 0, 0.5)])
+    _connect(graph, 2, 3, [Match(0, 0, 1.0), Match(1, None, float("inf"))])
+    return graph
 
+
+class TestAlignmentGraph(unittest.TestCase):
     def test_shortest_paths_follow_chain_and_parallel_edges(self):
-        graph = self._chain_graph()
+        graph = _chain_graph()
         _connect(graph, 1, 3, [Match(0, 0, 0.1)], name="direct")
         _connect(graph, 1, 3, [Match(0, 0, 0.2)], name="direct2")
         paths = graph._shortest_alignment_paths(graph.nodes[1], graph.nodes[3])
@@ -77,9 +78,8 @@ class TestAlignmentGraph(unittest.TestCase):
         self.assertTrue(all(len(p) == 1 for p in paths))
 
     def test_variations_skip_unreachable_targets_and_keep_unaligned(self):
-        graph = self._chain_graph()
+        graph = _chain_graph()
         variations = graph.find_representation_subset_alignments([1, 3])
-        # Empty variation first, then only target 3 (1 cannot be reached).
         self.assertEqual(variations[0], [])
         self.assertEqual(len(variations), 2)
         (plan,) = variations[1]
@@ -92,7 +92,7 @@ class TestAlignmentGraph(unittest.TestCase):
         self.assertEqual(len(no_unaligned), 1)
 
     def test_members_of_a_group_share_its_alignment_plan(self):
-        graph = self._chain_graph()
+        graph = _chain_graph()
         variations = graph.find_representation_subset_alignments(
             [1, 4, 2], include_unaligned=False
         )
@@ -100,7 +100,7 @@ class TestAlignmentGraph(unittest.TestCase):
         self.assertEqual([p.source_representation_id for p in to_group_2[0]], [1, 4])
 
     def test_register_new_representation_joins_group(self):
-        graph = self._chain_graph()
+        graph = _chain_graph()
         graph.register_new_representation(2, "rep_node")
         self.assertEqual(graph.get_node("rep_node").group_id, 2)
         with self.assertRaises(KeyError):
@@ -127,17 +127,15 @@ class TestAlignmentGraph(unittest.TestCase):
 
 class TestAlignedRepresentation(unittest.TestCase):
     def test_reduce_matching_plan_composes_without_mutation(self):
-        graph = TestAlignmentGraph()._chain_graph()
+        graph = _chain_graph()
         (plan,) = graph.find_representation_subset_alignments(
             [1, 3], include_unaligned=False
         )[0]
         before = [list(e.matching) for e in plan.alignment_sequence]
         matching = AlignedRepresentation.reduce_matching_plan(plan)
-        # target 0 -> group 2 instance 0 -> group 1 instance 1
         self.assertEqual(matching[0], Match(0, 1, 1.5))
         self.assertEqual(matching[1].secondary, None)
         self.assertEqual([list(e.matching) for e in plan.alignment_sequence], before)
-        # Reducing twice gives the same result.
         self.assertEqual(AlignedRepresentation.reduce_matching_plan(plan), matching)
 
     def test_transform_reorders_and_marks_unmatched(self):
@@ -153,7 +151,7 @@ class TestAlignedRepresentation(unittest.TestCase):
         self.assertEqual(source.data, ["first", "second"])
 
     def test_description_defaults_to_plan_string(self):
-        graph = TestAlignmentGraph()._chain_graph()
+        graph = _chain_graph()
         (plan,) = graph.find_representation_subset_alignments(
             [1, 2], include_unaligned=False
         )[0]

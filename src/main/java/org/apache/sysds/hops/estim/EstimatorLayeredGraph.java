@@ -73,17 +73,25 @@ public class EstimatorLayeredGraph extends SparsityEstimator {
 	}
 
 	public LayeredGraph traverse(MMNode node) {
-		if(node.getLeft() == null || node.getRight() == null) return null;
+		if(node == null)
+			return null;
+
 		LayeredGraph retL = traverse(node.getLeft());
 		LayeredGraph retR = traverse(node.getRight());
+
+		if(retL == null || (retR == null && node.getOp().isBinaryOp()))
+			return null;
+
 		LayeredGraph ret, left, right;
 
 		left = (node.getLeft().getData() == null)
 			? retL : new LayeredGraph(node.getLeft().getData(), _rounds, _seeds.nextInt());
-		right = (node.getRight().getData() == null)
+		right = (retR == null || node.getRight().getData() == null)
 			? retR : new LayeredGraph(node.getRight().getData(), _rounds, _seeds.nextInt());
 
 		ret = estimInternal(left, right, node.getOp());
+
+		node.setSparsityInformation(ret);
 
 		return ret;
 	}

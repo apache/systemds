@@ -101,7 +101,7 @@ public class EstimatorBasicWorst extends SparsityEstimator
 	}
 
 	private ScalarSparsity estimIntern(MatrixBlock mb1, MatrixBlock mb2, OpCode op) {
-		if(mb1 == null)
+		if(mb1 == null || (mb2 == null && op.isBinaryOp()))
 			return null;
 		if(mb2 == null)
 			return estimIntern((int)mb1.getNumRows(), (int)mb1.getNumColumns(), mb1.getSparsity(), -1, -1, -1, op);
@@ -110,7 +110,7 @@ public class EstimatorBasicWorst extends SparsityEstimator
 	}
 
 	private ScalarSparsity estimIntern(ScalarSparsity ssp1, ScalarSparsity ssp2, OpCode op) {
-		if(ssp1 == null)
+		if(ssp1 == null || (ssp2 == null && op.isBinaryOp()))
 			return null;
 		if(ssp2 == null)
 			return estimIntern((int)ssp1.getNumRows(), (int)ssp1.getNumColumns(), ssp1.getAvgSparsity(), -1, -1, -1, op);

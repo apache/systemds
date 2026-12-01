@@ -102,17 +102,20 @@ public class EstimatorBitsetMM extends SparsityEstimator
 	}
 
 	private BitsetMatrix getCachedSparsityInformation(MMNode node) {
-		if( node == null )
+		if(node == null)
 			return null;
 		//ensure sparsity information is properly cached and reused
-		if( node.isLeaf() && node.getSparsityInformation() == null )
+		if(node.isLeaf() && node.getSparsityInformation() == null && node.getData() != null)
 			node.setSparsityInformation(createBitset(node.getData()));
 		else if( !node.isLeaf() )
 			estim(node); //recursively obtain sparsity information
-		return (BitsetMatrix) node.getSparsityInformation();
+		return (BitsetMatrix)node.getSparsityInformation();
 	}
 
 	private static BitsetMatrix estimInternal(BitsetMatrix m1Map, BitsetMatrix m2Map, OpCode op) {
+		if(m1Map == null || (m2Map == null && op.isBinaryOp()))
+			return null;
+
 		switch(op) {
 			case MM:      return m1Map.matMult(m2Map);
 			case MULT:    return m1Map.and(m2Map);

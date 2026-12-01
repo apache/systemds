@@ -20,6 +20,7 @@
 package org.apache.sysds.hops.estim;
 
 import org.apache.sysds.hops.OptimizerUtils;
+import org.apache.sysds.runtime.DMLRuntimeException;
 import org.apache.sysds.runtime.matrix.data.MatrixBlock;
 import org.apache.sysds.runtime.meta.DataCharacteristics;
 import org.apache.sysds.runtime.meta.MatrixCharacteristics;
@@ -35,6 +36,8 @@ public abstract class SparsityInformation {
 	}
 
 	public SparsityInformation(MatrixBlock mb) {
+		if(mb == null)
+			throw new DMLRuntimeException("Cannot instantiate sparsity information from null.");
 		_data = mb;
 		_rlen = mb.getNumRows();
 		_clen = mb.getNumColumns();

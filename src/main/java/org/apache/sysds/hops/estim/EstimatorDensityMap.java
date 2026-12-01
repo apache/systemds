@@ -58,7 +58,10 @@ public class EstimatorDensityMap extends SparsityEstimator
 		if(outSpInfo == null) {
 			DensityMap m1Map = getCachedSparsityInformation(root.getLeft());
 			DensityMap m2Map = getCachedSparsityInformation(root.getRight());
-			
+
+			if(m1Map == null || (m2Map == null && root.getOp().isBinaryOp()))
+				return null;
+
 			//estimate output density map and sparsity
 			outSpInfo = estimIntern(m1Map, m2Map, root.getOp());
 			root.setSparsityInformation(outSpInfo); //memoize density map
@@ -97,14 +100,14 @@ public class EstimatorDensityMap extends SparsityEstimator
 	}
 
 	private DensityMap getCachedSparsityInformation(MMNode node) {
-		if( node == null )
+		if(node == null)
 			return null;
 		//ensure sparsity information is properly cached and reused
-		if( node.isLeaf() && node.getSparsityInformation() == null )
+		if(node.isLeaf() && node.getSparsityInformation() == null && node.getData() != null)
 			node.setSparsityInformation(new DensityMap(node.getData(), _b));
-		else if( !node.isLeaf() )
+		else if(!node.isLeaf())
 			estim(node); //recursively obtain sparsity information
-		return (DensityMap) node.getSparsityInformation();
+		return (DensityMap)node.getSparsityInformation();
 	}
 	
 	/**

@@ -61,22 +61,21 @@ public class EstimatorMatrixHistogram extends SparsityEstimator
 	
 	public SparsityInformation estim(MMNode root, boolean topLevel) {
 		SparsityInformation outSpInfo = root.getSparsityInformation();
-		if(outSpInfo == null) {
+		if(outSpInfo == null && !root.isLeaf()) {
 			//NOTE: not estimateInputs due to handling of topLevel
 			MatrixHistogram h1 = getCachedSparsityInformation(root.getLeft());
 			MatrixHistogram h2 = getCachedSparsityInformation(root.getRight());
-			
+
+			if(h1 == null || (h2 == null && root.getOp().isBinaryOp()))
+				return null;
+
 			//estimate output sparsity based on input histograms
 			double ret = estimIntern(h1, h2, root.getOp(), root.getMisc());
-			if( topLevel ) { //fast-path final result
-				return MatrixHistogram.deriveOutputSparsity(h1, h2, ret, root.getOp(), root.getMisc());
-			}
 			
 			//sketch propagation for intermediates other than final result
 			if( h2 != null && root.getRight() != null )
 				h2.setData(root.getRight().isLeaf() ? root.getRight().getData() : null);
-			outSpInfo = MatrixHistogram
-				.deriveOutputHistogram(h1, h2, ret, root.getOp(), root.getMisc());
+			outSpInfo = MatrixHistogram.deriveOutputHistogram(h1, h2, ret, root.getOp(), root.getMisc());
 			root.setSparsityInformation(outSpInfo);
 		}
 		return outSpInfo;
@@ -114,14 +113,14 @@ public class EstimatorMatrixHistogram extends SparsityEstimator
 	}
 
 	private MatrixHistogram getCachedSparsityInformation(MMNode node) {
-		if( node == null )
+		if(node == null)
 			return null;
-		//ensure sparsity information is properly cached and reused
-		if( node.isLeaf() && node.getSparsityInformation() == null )
+		// ensure sparsity information is properly cached and reused
+		if(node.isLeaf() && node.getSparsityInformation() == null && node.getData() != null)
 			node.setSparsityInformation(new MatrixHistogram(node.getData(), _useExtended));
-		else if( !node.isLeaf() )
-			estim(node, false); //recursively obtain sparsity information
-		return (MatrixHistogram) node.getSparsityInformation();
+		else if(!node.isLeaf())
+			estim(node, false); // recursively obtain sparsity information
+		return (MatrixHistogram)node.getSparsityInformation();
 	}
 
 	public double estimIntern(MatrixHistogram h1, MatrixHistogram h2, OpCode op, long[] misc) {

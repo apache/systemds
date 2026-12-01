@@ -41,12 +41,20 @@ public abstract class SparsityEstimator
 		OpCode.EQZERO, OpCode.NEQZERO, OpCode.CBIND,
 		OpCode.RBIND, OpCode.TRANS, OpCode.DIAG, OpCode.RESHAPE
 	};
-	
+
+	private static OpCode[] UNARY_OPS = new OpCode[] {
+		OpCode.EQZERO, OpCode.NEQZERO, OpCode.TRANS, OpCode.DIAG, OpCode.RESHAPE
+	};
+
 	public static enum OpCode {
 		MM, 
 		MULT, PLUS, EQZERO, NEQZERO,
 		CBIND, RBIND, 
 		TRANS, DIAG, RESHAPE;
+
+		public boolean isBinaryOp() {
+			return !ArrayUtils.contains(UNARY_OPS, this);
+		}
 	}
 	
 	/**

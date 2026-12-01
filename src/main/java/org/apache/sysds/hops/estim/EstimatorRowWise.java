@@ -82,14 +82,14 @@ public class EstimatorRowWise extends SparsityEstimator {
 	}
 
 	private RowwiseSparsity getCachedSparsityInformation(MMNode node) {
-		if( node == null )
+		if(node == null)
 			return null;
-		//ensure sparity information is properly cached and reused
-		if( node.isLeaf() && node.getSparsityInformation() == null )
+		// ensure sparity information is properly cached and reused
+		if(node.isLeaf() && node.getSparsityInformation() == null && node.getData() != null)
 			node.setSparsityInformation(new RowwiseSparsity(node.getData()));
-		else if( !node.isLeaf() )
-			estim(node); //recursively obtain sparity information
-		return (RowwiseSparsity) node.getSparsityInformation();
+		else if(!node.isLeaf())
+			estim(node); // recursively obtain sparity information
+		return (RowwiseSparsity)node.getSparsityInformation();
 	}
 
 	private RowwiseSparsity estimInternChain(MMNode node) {
@@ -99,15 +99,22 @@ public class EstimatorRowWise extends SparsityEstimator {
 	private RowwiseSparsity estimInternChain(MMNode node, RowwiseSparsity rsRightNeighbor, OpCode opRightNeighbor) {
 		RowwiseSparsity rsOut;
 		if(node.isLeaf()) {
-			MatrixBlock mb = node.getData();
-			if(rsRightNeighbor != null)
-				rsOut = estimIntern(mb, rsRightNeighbor, opRightNeighbor);
-			else
-				rsOut = new RowwiseSparsity(mb);
+			if(node.getData() != null) {
+				MatrixBlock mb = node.getData();
+				if(rsRightNeighbor != null)
+					rsOut = estimIntern(mb, rsRightNeighbor, opRightNeighbor);
+				else
+					rsOut = new RowwiseSparsity(mb);
+			}
+			else {
+				return null;
+			}
 		}
 		else {
 			MMNode nodeLeft = node.getLeft();
 			MMNode nodeRight = node.getRight();
+			if(nodeLeft == null || (nodeRight == null && node.getOp().isBinaryOp()))
+				return null;
 			switch(node.getOp()) {
 				case MM:
 					RowwiseSparsity rsRightMM = estimInternChain(nodeRight, rsRightNeighbor, opRightNeighbor);

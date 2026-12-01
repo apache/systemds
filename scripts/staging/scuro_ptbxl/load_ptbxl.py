@@ -65,8 +65,8 @@ def main():
     database = pd.read_csv(
         os.path.join(root, "ptbxl_database.csv"), index_col="ecg_id"
     ).head(args.num)
-    records_100 = list(database.filename_lr)
-    records_500 = list(database.filename_hr)
+    records_100 = list(database["filename_lr"])
+    records_500 = list(database["filename_hr"])
 
     describe("100 Hz", load_ptbxl(root, records_100, 100))
     describe("500 Hz", load_ptbxl(root, records_500, 500))

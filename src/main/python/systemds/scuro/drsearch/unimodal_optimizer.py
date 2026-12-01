@@ -317,7 +317,12 @@ class UnimodalOptimizer:
         enable_checkpointing: bool = False,
         window_combination_chains: int = 1,
         algebra: Optional[AlgebraConfig] = None,
+        # Alignment graph integration (not enabled yet): representations built
+        # here would be registered in the graph so that they inherit their
+        # modality's alignments.
+        # alignment_graph=None,
     ):
+        # self.alignment_graph = alignment_graph
         self._node_stats: Dict[str, Any] = {}
         self.pruned = []
         self.window_combination_chains = window_combination_chains
@@ -871,6 +876,14 @@ class UnimodalOptimizer:
         rep_node_id = builder.create_operation_node(
             operator.__class__, [leaf_id], operator.get_current_parameters()
         )
+        # Alignment graph integration (not enabled yet). Note that
+        # optimize_parallel() builds DAGs in spawned worker processes, so the
+        # registrations have to be returned with the results and applied in
+        # the parent process.
+        # if self.alignment_graph is not None:
+        #     self.alignment_graph.register_new_representation(
+        #         modality.modality_id, rep_node_id
+        #     )
         current_node_id = rep_node_id
         rep_dag = builder.build(current_node_id)
         requires_dimensionality_reduction = getattr(

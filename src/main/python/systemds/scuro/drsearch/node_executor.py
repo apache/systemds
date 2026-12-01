@@ -298,6 +298,9 @@ def _execute_node_worker(node, input_mods: List[Any], gpu_id: Optional[int]):
                 return input_mods[0].dimensionality_reduction(node_operation)
             elif isinstance(node_operation, AggregatedRepresentation):
                 return apply_aggregated_representation(input_mods[0], node_operation)
+            # Alignment graph integration (not enabled yet):
+            # elif isinstance(node_operation, AlignedRepresentation):
+            #     return node_operation.transform(input_mods[0])
             elif isinstance(node_operation, UnimodalRepresentation):
                 pushdown_config = node.parameters.get("_pushdown_aggregation", None)
                 agg = (

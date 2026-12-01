@@ -438,6 +438,9 @@ class RepresentationDag:
                         result = apply_aggregated_representation(
                             input_mods[0], node_operation
                         )
+                    # Alignment graph integration (not enabled yet):
+                    # elif isinstance(node_operation, AlignedRepresentation):
+                    #     result = node_operation.transform(input_mods[0])
                     elif isinstance(node_operation, UnimodalRepresentation):
                         if rep_cache is not None:
                             result = rep_cache[node_operation.name]

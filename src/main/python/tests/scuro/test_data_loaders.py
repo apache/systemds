@@ -256,6 +256,12 @@ class TestTimeseriesLoaderFormats(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Unsupported file format"):
                     TimeseriesLoader(self.path, ["0"], ["x"], file_format=file_format)
 
+    def test_signal_names_are_required_for_files_without_lead_names(self):
+        for file_format in ("npy", "txt", "csv"):
+            with self.subTest(file_format=file_format):
+                with self.assertRaisesRegex(ValueError, "signal_names is required"):
+                    TimeseriesLoader(self.path, ["0"], file_format=file_format)
+
     def test_csv_columns_are_selected_by_signal_name(self):
         values = np.arange(20, dtype=np.float32).reshape(10, 2)
         np.savetxt(
@@ -280,35 +286,36 @@ class TestTimeseriesLoaderWfdb(unittest.TestCase):
 @unittest.skipUnless(find_spec("wfdb"), "wfdb is not installed")
 class TestTimeseriesLoaderWfdbRecords(unittest.TestCase):
     """A WFDB record is a .hea header and a .dat signal file. The stats only
-    need the headers, so the signals are not read before load()."""
+    need the headers, so the signals are not read before load(). Leads are
+    picked by name like in wfdb, so the names win over channel_index."""
 
     signal_names = ["I", "II", "V1"]
 
     def setUp(self):
         self.path = tempfile.mkdtemp() + "/"
         self.addCleanup(shutil.rmtree, self.path)
+        self.rng = np.random.default_rng(0)
         self.signals = {}
         self._write_record("0", 50, 100)
         self._write_record("1", 40, 100)
 
-    def _write_record(self, name, length, fs):
+    def _write_record(self, name, length, fs, sig_name=None):
         import wfdb
 
-        self.signals[name] = np.random.rand(length, 3)
+        self.signals[name] = self.rng.random((length, 3))
         wfdb.wrsamp(
             name,
             fs=fs,
             units=["mV"] * 3,
-            sig_name=self.signal_names,
+            sig_name=sig_name or self.signal_names,
             p_signal=self.signals[name],
             fmt=["16"] * 3,
             write_dir=self.path,
         )
 
     def _loader(self, indices=("0", "1"), **kwargs):
-        return TimeseriesLoader(
-            self.path, list(indices), self.signal_names, file_format="wfdb", **kwargs
-        )
+        kwargs.setdefault("signal_names", self.signal_names)
+        return TimeseriesLoader(self.path, list(indices), file_format="wfdb", **kwargs)
 
     def test_stats_are_read_from_the_headers(self):
         with patch("wfdb.rdrecord", side_effect=AssertionError("signal was read")):
@@ -361,6 +368,45 @@ class TestTimeseriesLoaderWfdbRecords(unittest.TestCase):
         for (data, _, _), expected in zip(chunks, full_data):
             self.assertEqual(len(data), 1)
             np.testing.assert_array_equal(data[0], expected)
+
+    def test_all_leads_are_loaded_without_signal_names(self):
+        loader = self._loader(signal_names=None, normalize=False)
+        data, metadata = loader.load()
+
+        self.assertEqual(loader.signal_names, self.signal_names)
+        self.assertEqual(metadata[0]["signal_names"], self.signal_names)
+        np.testing.assert_allclose(data[0], self.signals["0"], atol=1e-4)
+
+    def test_leads_are_selected_by_name_or_index(self):
+        for case, kwargs, names, columns in (
+            ("names", {"signal_names": ["V1", "I"]}, ["V1", "I"], [2, 0]),
+            ("one name", {"signal_names": ["II"]}, ["II"], 1),
+            ("index list", {"channel_index": [2, 0]}, ["V1", "I"], [2, 0]),
+            ("one index", {"channel_index": 1}, ["II"], 1),
+            ("negative index", {"channel_index": -1}, ["V1"], 2),
+            ("names win", {"signal_names": ["V1"], "channel_index": 0}, ["V1"], 2),
+        ):
+            with self.subTest(case=case):
+                kwargs = {"signal_names": None, **kwargs}
+                loader = self._loader(normalize=False, **kwargs)
+                data, metadata = loader.load()
+                self.assertEqual(loader.signal_names, names)
+                self.assertEqual(metadata[0]["signal_names"], names)
+                self.assertEqual(loader.stats.num_signals, len(names))
+                np.testing.assert_allclose(
+                    data[0], self.signals["0"][:, columns], atol=1e-4
+                )
+
+    def test_unknown_leads_raise(self):
+        with self.assertRaisesRegex(ValueError, r"\['XX'\] not found"):
+            self._loader(signal_names=["II", "XX"])
+        with self.assertRaises(IndexError):
+            self._loader(signal_names=None, channel_index=3)
+
+    def test_records_with_other_leads_raise(self):
+        self._write_record("2", 50, 100, sig_name=["I", "II", "V2"])
+        with self.assertRaisesRegex(ValueError, "Record 2 has signals"):
+            self._loader(indices=("0", "2"))
 
 
 class TestJSONLoaderFields(unittest.TestCase):

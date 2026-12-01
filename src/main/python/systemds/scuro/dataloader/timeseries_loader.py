@@ -55,14 +55,14 @@ class TimeseriesLoader(BaseLoader):
         self,
         source_path: str,
         indices: List[str],
-        signal_names: List[str],
+        signal_names: Optional[List[str]] = None,
         data_type: Union[np.dtype, str] = np.float32,
         chunk_size: Optional[int] = None,
         sampling_rate: Optional[int] = None,
         normalize: bool = True,
         file_format: str = "npy",
         modality_type: Optional[ModalityType] = ModalityType.TIMESERIES,
-        channel_index: Optional[int] = None,
+        channel_index: Optional[Union[int, List[int]]] = None,
     ):
         super().__init__(source_path, indices, data_type, chunk_size, modality_type)
         self.signal_names = signal_names
@@ -78,8 +78,13 @@ class TimeseriesLoader(BaseLoader):
                     f"WFDB records can only be loaded as float, got {data_type}"
                 )
             self._ext = ""
+            self._wfdb_channels = self._resolve_wfdb_channels()
             files = [self._record_path(name) + ".hea" for name in self.indices]
         else:
+            if signal_names is None:
+                raise ValueError(
+                    f"signal_names is required for {self.file_format} files"
+                )
             files = [
                 source_path + name + "." + self.file_format for name in self.indices
             ]
@@ -102,7 +107,11 @@ class TimeseriesLoader(BaseLoader):
 
         data = self._load_data(file)
 
-        if self.channel_index is not None and data.ndim > 1:
+        if (
+            self.channel_index is not None
+            and data.ndim > 1
+            and self.file_format != "wfdb"
+        ):
             data = data[:, self.channel_index]
         elif data.ndim > 1 and len(self.signal_names) == 1:
             data = data.flatten()
@@ -143,6 +152,26 @@ class TimeseriesLoader(BaseLoader):
     def _record_path(self, name: str) -> str:
         return os.path.join(self.source_path, name)
 
+    def _resolve_wfdb_channels(self) -> List[int]:
+        header = _import_wfdb().rdheader(self._record_path(self.indices[0]))
+        self._wfdb_layout = header.sig_name
+        if self.signal_names is not None:
+            missing = [n for n in self.signal_names if n not in header.sig_name]
+            if missing:
+                raise ValueError(
+                    f"Signals {missing} not found in record {self.indices[0]}, "
+                    f"available: {header.sig_name}"
+                )
+            channels = [header.sig_name.index(n) for n in self.signal_names]
+        elif self.channel_index is not None:
+            channels = [
+                range(header.n_sig)[c] for c in np.atleast_1d(self.channel_index)
+            ]
+        else:
+            channels = list(range(header.n_sig))
+        self.signal_names = [header.sig_name[c] for c in channels]
+        return channels
+
     def _check_sampling_rate(self, record_rate, record: str):
         if self.sampling_rate is not None and self.sampling_rate != record_rate:
             raise ValueError(
@@ -152,9 +181,11 @@ class TimeseriesLoader(BaseLoader):
 
     def _load_wfdb(self, file: str) -> np.ndarray:
         data_type = np.dtype(self._data_type)
-        # return_res=16 overflows for records with a non-zero baseline
+        # return_res=16 can overflow to inf, so float16 is cast from float32
         record = _import_wfdb().rdrecord(
-            file, return_res=64 if data_type.itemsize == 8 else 32
+            file,
+            channels=self._wfdb_channels,
+            return_res=64 if data_type.itemsize == 8 else 32,
         )
         return record.p_signal.astype(data_type, copy=False)
 
@@ -241,14 +272,17 @@ class TimeseriesLoader(BaseLoader):
         wfdb = _import_wfdb()
         max_length = 0
         avg_length = 0
-        num_signals = 0
         sampling_rates = set()
         for name in self.indices:
             header = wfdb.rdheader(self._record_path(name))
+            if header.sig_name != self._wfdb_layout:
+                raise ValueError(
+                    f"Record {name} has signals {header.sig_name}, "
+                    f"expected {self._wfdb_layout}"
+                )
             self._check_sampling_rate(header.fs, name)
             max_length = max(max_length, header.sig_len)
             avg_length += header.sig_len
-            num_signals = max(num_signals, header.n_sig)
             sampling_rates.add(header.fs)
         if len(sampling_rates) > 1:
             raise ValueError(
@@ -257,7 +291,7 @@ class TimeseriesLoader(BaseLoader):
         return TimeseriesStats(
             max_length,
             len(self.indices),
-            num_signals,
+            len(self._wfdb_channels),
             (max_length,),
             True,
             avg_length / len(self.indices),

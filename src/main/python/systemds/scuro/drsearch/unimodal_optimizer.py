@@ -23,6 +23,7 @@ from collections import Counter
 import math
 import os
 import pickle
+import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import multiprocessing as mp
@@ -501,7 +502,10 @@ class UnimodalOptimizer:
                         self.operator_performance.results,
                     )
                 except Exception as e:
-                    print(f"Error processing modality {modality.modality_id}: {e}")
+                    print(
+                        f"Error processing modality {modality.modality_id}: {e}",
+                        file=sys.stderr,
+                    )
                     import traceback
 
                     traceback.print_exc()
@@ -545,7 +549,10 @@ class UnimodalOptimizer:
                 if self.save_all_results:
                     self.store_results(f"{modality.modality_id}_unimodal_results.pkl")
             except Exception as e:
-                print(f"Error processing modality {modality.modality_id}: {e}")
+                print(
+                    f"Error processing modality {modality.modality_id}: {e}",
+                    file=sys.stderr,
+                )
                 import traceback
 
                 traceback.print_exc()

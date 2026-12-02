@@ -204,10 +204,12 @@ class UnimodalModality(Modality):
         parallel=False,
         representation_keys=None,
         aggregations=None,
+        apply_padding=True,
     ):
         """
         Applies a list of representations to the modality. Specifically, it applies the representations to the modality in a chunked manner.
         :param representations: List of representations to apply
+        :param apply_padding: If True, pads variable length instances to a common length
         :return: List of transformed modalities
         """
         if representation_keys is None:
@@ -240,7 +242,7 @@ class UnimodalModality(Modality):
                 representation_keys, representations, aggregations
             )
         ]
-        return self._apply_transform_units(units, parallel)
+        return self._apply_transform_units(units, parallel, apply_padding)
 
     def apply_representation_layers(
         self, representation, layer_names, aggregation=None
@@ -258,7 +260,7 @@ class UnimodalModality(Modality):
             [(layer_names, representation, transform)], parallel=False
         )
 
-    def _apply_transform_units(self, units, parallel):
+    def _apply_transform_units(self, units, parallel, apply_padding=True):
         """Run each unit over every data chunk and gather its outputs by key.
 
         A unit is (keys, representation, transform), where one call of transform
@@ -368,11 +370,12 @@ class UnimodalModality(Modality):
             for representation_key in keys:
                 if representation_key in failed_representations:
                     continue
-                self._apply_padding(
-                    transformed_modalities_per_representation[representation_key],
-                    original_lengths_per_representation[representation_key],
-                    padding_per_representation[representation_key],
-                )
+                if apply_padding:
+                    self._apply_padding(
+                        transformed_modalities_per_representation[representation_key],
+                        original_lengths_per_representation[representation_key],
+                        padding_per_representation[representation_key],
+                    )
                 transformed_modalities_per_representation[
                     representation_key
                 ].transform_time += (
@@ -384,10 +387,12 @@ class UnimodalModality(Modality):
         self.failed_representations = failed_representations
         return transformed_modalities_per_representation
 
-    def apply_representation(self, representation, aggregation=None):
-        return self.apply_representations([representation], aggregation=aggregation)[
-            representation.name
-        ]
+    def apply_representation(
+        self, representation, aggregation=None, apply_padding=True
+    ):
+        return self.apply_representations(
+            [representation], aggregation=aggregation, apply_padding=apply_padding
+        )[representation.name]
 
     def _apply_padding(self, modality, original_lengths, pad_dim_one):
         if len(original_lengths) > 0 and min(original_lengths) < max(original_lengths):

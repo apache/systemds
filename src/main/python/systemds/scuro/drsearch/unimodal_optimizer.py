@@ -23,6 +23,7 @@ from collections import Counter
 import math
 import os
 import pickle
+import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import multiprocessing as mp
@@ -316,7 +317,12 @@ class UnimodalOptimizer:
         enable_checkpointing: bool = False,
         window_combination_chains: int = 1,
         algebra: Optional[AlgebraConfig] = None,
+        # Alignment graph integration (not enabled yet): representations built
+        # here would be registered in the graph so that they inherit their
+        # modality's alignments.
+        # alignment_graph=None,
     ):
+        # self.alignment_graph = alignment_graph
         self._node_stats: Dict[str, Any] = {}
         self.pruned = []
         self.window_combination_chains = window_combination_chains
@@ -501,7 +507,10 @@ class UnimodalOptimizer:
                         self.operator_performance.results,
                     )
                 except Exception as e:
-                    print(f"Error processing modality {modality.modality_id}: {e}")
+                    print(
+                        f"Error processing modality {modality.modality_id}: {e}",
+                        file=sys.stderr,
+                    )
                     import traceback
 
                     traceback.print_exc()
@@ -545,7 +554,10 @@ class UnimodalOptimizer:
                 if self.save_all_results:
                     self.store_results(f"{modality.modality_id}_unimodal_results.pkl")
             except Exception as e:
-                print(f"Error processing modality {modality.modality_id}: {e}")
+                print(
+                    f"Error processing modality {modality.modality_id}: {e}",
+                    file=sys.stderr,
+                )
                 import traceback
 
                 traceback.print_exc()
@@ -864,6 +876,14 @@ class UnimodalOptimizer:
         rep_node_id = builder.create_operation_node(
             operator.__class__, [leaf_id], operator.get_current_parameters()
         )
+        # Alignment graph integration (not enabled yet). Note that
+        # optimize_parallel() builds DAGs in spawned worker processes, so the
+        # registrations have to be returned with the results and applied in
+        # the parent process.
+        # if self.alignment_graph is not None:
+        #     self.alignment_graph.register_new_representation(
+        #         modality.modality_id, rep_node_id
+        #     )
         current_node_id = rep_node_id
         rep_dag = builder.build(current_node_id)
         requires_dimensionality_reduction = getattr(

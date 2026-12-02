@@ -80,8 +80,15 @@ class JSONLoader(BaseLoader):
                 text = self._get_text(record)
 
                 self.data.append(text)
+                file_reference = {"file": file}
+                if record is not json_file:
+                    file_reference["file_idx"] = idx
                 self.metadata.append(
-                    {**self.modality_type.create_metadata(len(text), text), **record}
+                    {
+                        **self.modality_type.create_metadata(len(text), text),
+                        **record,
+                        **file_reference,
+                    }
                 )
 
     def get_stats(self, source_path: str):

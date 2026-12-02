@@ -20,6 +20,7 @@
 # -------------------------------------------------------------
 from importlib import import_module
 from typing import Iterable, Union, List
+from functools import reduce
 import math
 from systemds.scuro.modality.type import ModalityType
 from systemds.scuro.representations.representation import Representation
@@ -84,6 +85,7 @@ _FUSION_MODULES = (
     "sum",
 )
 _DIMENSIONALITY_REDUCTION_MODULES = ("mlp_averaging",)
+_ALIGNMENT_MODULES = ("orb_alignment", "pHash_alignment")
 _OPTIONAL_MODULES = {"image_bind"}
 _loaded_builtin_modules = set()
 
@@ -108,6 +110,14 @@ def load_builtin_operators(
         _loaded_builtin_modules.add(module_name)
 
 
+def load_alignment_operators():
+    for module_name in _ALIGNMENT_MODULES:
+        if module_name in _loaded_builtin_modules:
+            continue
+        import_module(f"systemds.scuro.representations.{module_name}")
+        _loaded_builtin_modules.add(module_name)
+
+
 class Registry:
     """
     A registry for all representations per modality.
@@ -122,6 +132,7 @@ class Registry:
     _context_representation_operators = {}
     _dimensionality_reduction_operators = {}
     _expensive_representations = {}
+    _alignment_operators = {}
 
     def __new__(cls):
         if not cls._instance:
@@ -336,6 +347,30 @@ class Registry:
     def get_expensive_representations(self, modality: ModalityType):
         return self._expensive_representations[modality]
 
+    def add_alignment_operator(self, alignment_operator, modality_combination):
+        n_modalities = len(modality_combination)
+        combined_modality = reduce(lambda a, b: a | b, modality_combination)
+
+        if n_modalities not in self._alignment_operators:
+            self._alignment_operators[n_modalities] = {}
+
+        if combined_modality not in self._alignment_operators[n_modalities]:
+            self._alignment_operators[n_modalities][combined_modality] = []
+
+        self._alignment_operators[n_modalities][combined_modality].append(
+            alignment_operator
+        )
+
+    def get_alignment_operator(self, modality_combination: List[ModalityType]):
+        load_alignment_operators()
+        n_modalities = len(modality_combination)
+        combined_modality = reduce(lambda a, b: a | b, modality_combination)
+
+        try:
+            return self._alignment_operators[n_modalities][combined_modality]
+        except KeyError:
+            return []
+
 
 def is_expensive_representation(representation: Representation):
     registry = Registry()
@@ -427,6 +462,19 @@ def register_expensive_representation(
     def decorator(cls):
         for modality in modalities:
             Registry().add_expensive_representation(cls, modality)
+        return cls
+
+    return decorator
+
+
+def register_alignment_operator(*modality_combinations: List[ModalityType]):
+    """
+    Decorator to register an alignment operator
+    """
+
+    def decorator(cls):
+        for combination in modality_combinations:
+            Registry().add_alignment_operator(cls, combination)
         return cls
 
     return decorator

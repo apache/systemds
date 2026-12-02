@@ -104,7 +104,8 @@ public class EstimatorBasicWorst extends SparsityEstimator
 		if(mb1 == null || (mb2 == null && op.isBinaryOp()))
 			return null;
 		if(mb2 == null)
-			return estimIntern((int)mb1.getNumRows(), (int)mb1.getNumColumns(), mb1.getSparsity(), -1, -1, -1, op);
+			return estimIntern((int)mb1.getNumRows(), (int)mb1.getNumColumns(), mb1.getSparsity(),
+				-1, -1, -1, op);
 		return estimIntern((int)mb1.getNumRows(), (int)mb1.getNumColumns(), mb1.getSparsity(),
 			(int)mb2.getNumRows(), (int)mb2.getNumColumns(), mb2.getSparsity(), op);
 	}
@@ -113,7 +114,8 @@ public class EstimatorBasicWorst extends SparsityEstimator
 		if(ssp1 == null || (ssp2 == null && op.isBinaryOp()))
 			return null;
 		if(ssp2 == null)
-			return estimIntern((int)ssp1.getNumRows(), (int)ssp1.getNumColumns(), ssp1.getAvgSparsity(), -1, -1, -1, op);
+			return estimIntern((int)ssp1.getNumRows(), (int)ssp1.getNumColumns(), ssp1.getAvgSparsity(),
+				-1, -1, -1, op);
 		return estimIntern((int)ssp1.getNumRows(), (int)ssp1.getNumColumns(), ssp1.getAvgSparsity(),
 			(int)ssp2.getNumRows(), (int)ssp2.getNumColumns(), ssp2.getAvgSparsity(), op);
 	}

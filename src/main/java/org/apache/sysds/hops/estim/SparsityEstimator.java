@@ -107,7 +107,7 @@ public abstract class SparsityEstimator
 	}
 
 	protected ScalarSparsity estimExactMetaData(DataCharacteristics dc1, DataCharacteristics dc2, OpCode op) {
-		if(dc1 == null)
+		if(dc1 == null || (dc2 == null && op.isBinaryOp()))
 			return null;
 		if(dc2 == null)
 			return estimExactMetaData((int)dc1.getRows(), (int)dc1.getCols(), dc1.getNonZeros(), -1, -1, -1, op);
@@ -116,6 +116,11 @@ public abstract class SparsityEstimator
 	}
 
 	protected ScalarSparsity estimExactMetaData(SparsityInformation spInfo1, SparsityInformation spInfo2, OpCode op) {
+		if(spInfo1 == null || (spInfo2 == null && op.isBinaryOp()))
+			return null;
+		if(spInfo2 == null)
+			return estimExactMetaData(spInfo1.getNumRows(), spInfo1.getNumColumns(), spInfo1.getNnz(),
+				-1, -1, -1, op);
 		return estimExactMetaData(spInfo1.getNumRows(), spInfo1.getNumColumns(), spInfo1.getNnz(),
 			spInfo2.getNumRows(), spInfo2.getNumColumns(), spInfo2.getNnz(), op);
 	}

@@ -185,6 +185,7 @@ jobs:
           flair \
           optuna \
           deap \
+          wfdb \
           openface-test \
           imagebind \
          "pytorchvideo @ git+https://github.com/facebookresearch/pytorchvideo.git@eb04d1b"

@@ -244,6 +244,24 @@ class TestFileSanityCheck(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing_file.npy"):
             BaseLoader.file_sanity_check("missing_file.npy")
 
+    def test_directory_with_files_passes(self):
+        with tempfile.TemporaryDirectory() as path:
+            open(os.path.join(path, "record.npy"), "wb").close()
+            BaseLoader.file_sanity_check(path)
+            BaseLoader.file_sanity_check(path + "/")
+
+    def test_empty_directory_is_rejected(self):
+        with tempfile.TemporaryDirectory() as path:
+            with self.assertRaisesRegex(ValueError, "is empty"):
+                BaseLoader.file_sanity_check(path)
+
+    def test_empty_file_is_rejected(self):
+        with tempfile.TemporaryDirectory() as path:
+            file = os.path.join(path, "empty.npy")
+            open(file, "wb").close()
+            with self.assertRaisesRegex(ValueError, "is empty"):
+                BaseLoader.file_sanity_check(file)
+
 
 class TestTimeseriesLoaderFormats(unittest.TestCase):
     def setUp(self):

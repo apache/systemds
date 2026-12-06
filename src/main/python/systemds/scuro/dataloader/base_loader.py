@@ -282,15 +282,21 @@ class BaseLoader(ABC):
     @staticmethod
     def file_sanity_check(file):
         """
-        Checks if the file can be found is not empty
+        Checks that the file or directory exists and is not empty
         """
+        if os.path.isdir(file):
+            with os.scandir(file) as entries:
+                if next(entries, None) is None:
+                    raise ValueError(f"Directory {file} is empty")
+            return
+
         try:
             file_size = os.path.getsize(file)
-        except:
+        except OSError:
             raise ValueError(f"Error: File {file} not found!")
 
         if file_size == 0:
-            raise ValueError("File {0} is empty".format(file))
+            raise ValueError(f"File {file} is empty")
 
     @staticmethod
     def resolve_data_type(data_type):

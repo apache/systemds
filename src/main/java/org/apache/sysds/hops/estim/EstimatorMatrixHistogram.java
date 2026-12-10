@@ -56,27 +56,9 @@ public class EstimatorMatrixHistogram extends SparsityEstimator
 	
 	@Override
 	public SparsityInformation estim(MMNode root) {
-		return estim(root, true);
-	}
-	
-	public SparsityInformation estim(MMNode root, boolean topLevel) {
 		SparsityInformation outSpInfo = root.getSparsityInformation();
-		if(outSpInfo == null && !root.isLeaf()) {
-			//NOTE: not estimateInputs due to handling of topLevel
-			MatrixHistogram h1 = getCachedSparsityInformation(root.getLeft());
-			MatrixHistogram h2 = getCachedSparsityInformation(root.getRight());
-
-			if(h1 == null || (h2 == null && root.getOp().isBinaryOp()))
-				return null;
-
-			//estimate output sparsity based on input histograms
-			double ret = estimIntern(h1, h2, root.getOp(), root.getMisc());
-			
-			//sketch propagation for intermediates other than final result
-			if( h2 != null && root.getRight() != null )
-				h2.setData(root.getRight().isLeaf() ? root.getRight().getData() : null);
-			outSpInfo = MatrixHistogram.deriveOutputHistogram(h1, h2, ret, root.getOp(), root.getMisc());
-			root.setSparsityInformation(outSpInfo);
+		if(!(outSpInfo instanceof MatrixHistogram)) {
+			outSpInfo = estimIntern(root);
 		}
 		return outSpInfo;
 	}
@@ -116,11 +98,36 @@ public class EstimatorMatrixHistogram extends SparsityEstimator
 		if(node == null)
 			return null;
 		// ensure sparsity information is properly cached and reused
-		if(node.isLeaf() && node.getSparsityInformation() == null && node.getData() != null)
-			node.setSparsityInformation(new MatrixHistogram(node.getData(), _useExtended));
-		else if(!node.isLeaf())
-			estim(node, false); // recursively obtain sparsity information
+		estim(node); // recursively obtain sparsity information
 		return (MatrixHistogram)node.getSparsityInformation();
+	}
+
+	private MatrixHistogram estimIntern(MMNode node) {
+		MatrixHistogram mhOut = null;
+		if(node.isLeaf()) {
+			if(node.getData() != null) {
+				mhOut = new MatrixHistogram(node.getData(), _useExtended);
+				node.setSparsityInformation(mhOut);
+			}
+		}
+		else {
+			// NOTE: not estimateInputs due to handling of topLevel
+			MatrixHistogram h1 = getCachedSparsityInformation(node.getLeft());
+			MatrixHistogram h2 = getCachedSparsityInformation(node.getRight());
+
+			if(h1 == null || (h2 == null && node.getOp().isBinaryOp()))
+				return null;
+
+			// estimate output sparsity based on input histograms
+			double ret = estimIntern(h1, h2, node.getOp(), node.getMisc());
+
+			// sketch propagation for intermediates other than final result
+			if( h2 != null && node.getRight() != null )
+				h2.setData(node.getRight().isLeaf() ? node.getRight().getData() : null);
+			mhOut = MatrixHistogram.deriveOutputHistogram(h1, h2, ret, node.getOp(), node.getMisc());
+			node.setSparsityInformation(mhOut);
+		}
+		return mhOut;
 	}
 
 	public double estimIntern(MatrixHistogram h1, MatrixHistogram h2, OpCode op, long[] misc) {
@@ -613,6 +620,17 @@ public class EstimatorMatrixHistogram extends SparsityEstimator
 				cntNdiv2 += (cnti > N2) ? 1 : 0;
 			}
 			return new int[]{max, cntN1, cntNeq0, cntNdiv2};
+		}
+
+		@Override
+		public String toString() {
+			StringBuilder sb = new StringBuilder();
+			sb.append("Matrix Histogram w/ average sparsity of " + getAvgSparsity());
+			sb.append("rNnz: " + Arrays.toString(rNnz));
+			sb.append("cNnz: " + Arrays.toString(cNnz));
+			sb.append("rNnz1e: " + Arrays.toString(rNnz1e));
+			sb.append("cNnz1e: " + Arrays.toString(cNnz1e));
+			return sb.toString();
 		}
 	}
 }

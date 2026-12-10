@@ -55,16 +55,8 @@ public class EstimatorDensityMap extends SparsityEstimator
 	@Override
 	public SparsityInformation estim(MMNode root) {
 		SparsityInformation outSpInfo = root.getSparsityInformation();
-		if(outSpInfo == null) {
-			DensityMap m1Map = getCachedSparsityInformation(root.getLeft());
-			DensityMap m2Map = getCachedSparsityInformation(root.getRight());
-
-			if(m1Map == null || (m2Map == null && root.getOp().isBinaryOp()))
-				return null;
-
-			//estimate output density map and sparsity
-			outSpInfo = estimIntern(m1Map, m2Map, root.getOp());
-			root.setSparsityInformation(outSpInfo); //memoize density map
+		if(!(outSpInfo instanceof DensityMap)) {
+			outSpInfo = estimIntern(root);
 		}
 		return outSpInfo;
 	}
@@ -109,7 +101,20 @@ public class EstimatorDensityMap extends SparsityEstimator
 			estim(node); //recursively obtain sparsity information
 		return (DensityMap)node.getSparsityInformation();
 	}
-	
+
+	private DensityMap estimIntern(MMNode node) {
+		DensityMap m1Map = getCachedSparsityInformation(node.getLeft());
+		DensityMap m2Map = getCachedSparsityInformation(node.getRight());
+
+		if(m1Map == null || (m2Map == null && node.getOp().isBinaryOp()))
+			return null;
+
+		//estimate output density map and sparsity
+		DensityMap dmOut = estimIntern(m1Map, m2Map, node.getOp());
+		node.setSparsityInformation(dmOut); //memoize density map
+		return dmOut;
+	}
+
 	/**
 	 * Computes the output density map given the density maps of the input operands.
 	 * 
@@ -118,7 +123,7 @@ public class EstimatorDensityMap extends SparsityEstimator
 	 * @param op operator code
 	 * @return density map
 	 */
-	public DensityMap estimIntern(DensityMap m1Map, DensityMap m2Map, OpCode op) {
+	private DensityMap estimIntern(DensityMap m1Map, DensityMap m2Map, OpCode op) {
 		switch(op) {
 			case MM:      return estimInternMM(m1Map, m2Map);
 			case MULT:    return estimInternMult(m1Map, m2Map);
@@ -366,6 +371,13 @@ public class EstimatorDensityMap extends SparsityEstimator
 		private static boolean isPow2(int value) {
 			double tmp = (Math.log(value) / Math.log(2));
 			return Math.floor(tmp) == Math.ceil(tmp);
+		}
+
+		@Override
+		public String toString() {
+			StringBuilder sb = new StringBuilder();
+			sb.append(this.getClass().getSimpleName() + " w/ average sparsity of " + getAvgSparsity());
+			return sb.toString();
 		}
 	}
 }

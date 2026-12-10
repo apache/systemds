@@ -42,9 +42,8 @@ public class EstimatorRowWise extends SparsityEstimator {
 	@Override
 	public SparsityInformation estim(MMNode root) {
 		SparsityInformation outSpInfo = root.getSparsityInformation();
-		if(outSpInfo == null) {
-			estimInternChain(root);
-			outSpInfo = root.getSparsityInformation();
+		if(!(outSpInfo instanceof RowwiseSparsity)) {
+			outSpInfo = estimIntern(root);
 		}
 		return outSpInfo;
 	}
@@ -92,11 +91,11 @@ public class EstimatorRowWise extends SparsityEstimator {
 		return (RowwiseSparsity)node.getSparsityInformation();
 	}
 
-	private RowwiseSparsity estimInternChain(MMNode node) {
-		return estimInternChain(node, null, null);
+	private RowwiseSparsity estimIntern(MMNode node) {
+		return estimIntern(node, null, null);
 	}
 
-	private RowwiseSparsity estimInternChain(MMNode node, RowwiseSparsity rsRightNeighbor, OpCode opRightNeighbor) {
+	private RowwiseSparsity estimIntern(MMNode node, RowwiseSparsity rsRightNeighbor, OpCode opRightNeighbor) {
 		RowwiseSparsity rsOut;
 		if(node.isLeaf()) {
 			if(node.getData() != null) {
@@ -117,18 +116,18 @@ public class EstimatorRowWise extends SparsityEstimator {
 				return null;
 			switch(node.getOp()) {
 				case MM:
-					RowwiseSparsity rsRightMM = estimInternChain(nodeRight, rsRightNeighbor, opRightNeighbor);
+					RowwiseSparsity rsRightMM = estimIntern(nodeRight, rsRightNeighbor, opRightNeighbor);
 					if(rsRightMM == null)
 						return null;
-					rsOut = estimInternChain(nodeLeft, rsRightMM, node.getOp());
+					rsOut = estimIntern(nodeLeft, rsRightMM, node.getOp());
 					break;
 				case CBIND:
 					/**
 					 * NOTE: considering the current node as new DAG for estimation (cut), since the row sparsity of
 					 * the right neighbor cannot be aggregated into a cbind operation when having only row sparsity vectors
 					 */
-					RowwiseSparsity rsLeftCBind = estimInternChain(nodeLeft);
-					RowwiseSparsity rsRightCBind = estimInternChain(nodeRight);
+					RowwiseSparsity rsLeftCBind = estimIntern(nodeLeft);
+					RowwiseSparsity rsRightCBind = estimIntern(nodeRight);
 					if(rsRightCBind == null || rsLeftCBind == null)
 						return null;
 					RowwiseSparsity rsCBind = estimInternCBind(rsLeftCBind, rsRightCBind);
@@ -146,8 +145,8 @@ public class EstimatorRowWise extends SparsityEstimator {
 					 * NOTE: considering the current node as new DAG for estimation (cut), since the row sparsity of
 					 * the right neighbor cannot be aggregated into an rbind operation when having only row sparsity vectors
 					 */
-					RowwiseSparsity rsLeftRBind = estimInternChain(nodeLeft);
-					RowwiseSparsity rsRightRBind = estimInternChain(nodeRight);
+					RowwiseSparsity rsLeftRBind = estimIntern(nodeLeft);
+					RowwiseSparsity rsRightRBind = estimIntern(nodeRight);
 					if(rsRightRBind == null || rsLeftRBind == null)
 						return null;
 					RowwiseSparsity rsRBind = estimInternRBind(rsLeftRBind, rsRightRBind);
@@ -165,8 +164,8 @@ public class EstimatorRowWise extends SparsityEstimator {
 					 * NOTE: considering the current node as new DAG for estimation (cut), since the row sparsity of
 					 * the right neighbor cannot be aggregated into an element-wise operation when having only row sparsity vectors
 					 */
-					RowwiseSparsity rsLeftPlus = estimInternChain(nodeLeft);
-					RowwiseSparsity rsRightPlus = estimInternChain(nodeRight);
+					RowwiseSparsity rsLeftPlus = estimIntern(nodeLeft);
+					RowwiseSparsity rsRightPlus = estimIntern(nodeRight);
 					if(rsRightPlus == null || rsLeftPlus == null)
 						return null;
 					RowwiseSparsity rsPlus = estimInternPlus(rsLeftPlus, rsRightPlus);
@@ -184,8 +183,8 @@ public class EstimatorRowWise extends SparsityEstimator {
 					 * NOTE: considering the current node as new DAG for estimation (cut), since the row sparsity of
 					 * the right neighbor cannot be aggregated into an element-wise operation when having only row sparsity vectors
 					 */
-					RowwiseSparsity rsLeftMult = estimInternChain(nodeLeft);
-					RowwiseSparsity rsRightMult = estimInternChain(nodeRight);
+					RowwiseSparsity rsLeftMult = estimIntern(nodeLeft);
+					RowwiseSparsity rsRightMult = estimIntern(nodeRight);
 					if(rsRightMult == null || rsLeftMult == null)
 						return null;
 					RowwiseSparsity rsMult = estimInternMult(rsLeftMult, rsRightMult);
@@ -335,7 +334,7 @@ public class EstimatorRowWise extends SparsityEstimator {
 		return nonZeroCols;
 	}
 
-	public static class RowwiseSparsity extends SparsityInformation{
+	public static class RowwiseSparsity extends SparsityInformation {
 		private double[] _row_spar;
 
 		public RowwiseSparsity(int rlen, int clen) {
@@ -393,6 +392,14 @@ public class EstimatorRowWise extends SparsityEstimator {
 
 		public void setVector(double[] vec) {
 			_row_spar = vec;
+		}
+
+		@Override
+		public String toString() {
+			StringBuilder sb = new StringBuilder();
+			sb.append(this.getClass().getSimpleName() + " w/ average sparsity of " + getAvgSparsity());
+			sb.append("Row sparsity vector: " + Arrays.toString(_row_spar));
+			return sb.toString();
 		}
 	}
 };

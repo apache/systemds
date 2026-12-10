@@ -56,12 +56,8 @@ public class EstimatorBitsetMM extends SparsityEstimator
 	@Override
 	public SparsityInformation estim(MMNode root) {
 		SparsityInformation outSpInfo = root.getSparsityInformation();
-		if(outSpInfo == null) {
-			BitsetMatrix m1Map = getCachedSparsityInformation(root.getLeft());
-			BitsetMatrix m2Map = getCachedSparsityInformation(root.getRight());
-			
-			outSpInfo = estimInternal(m1Map, m2Map, root.getOp());
-			root.setSparsityInformation(outSpInfo); // memorize boolean matrix
+		if(!(outSpInfo instanceof BitsetMatrix)) {
+			outSpInfo = estimIntern(root);
 		}
 		return outSpInfo;
 	}
@@ -110,6 +106,15 @@ public class EstimatorBitsetMM extends SparsityEstimator
 		else if( !node.isLeaf() )
 			estim(node); //recursively obtain sparsity information
 		return (BitsetMatrix)node.getSparsityInformation();
+	}
+
+	private BitsetMatrix estimIntern(MMNode node) {
+		BitsetMatrix m1Map = getCachedSparsityInformation(node.getLeft());
+		BitsetMatrix m2Map = getCachedSparsityInformation(node.getRight());
+
+		BitsetMatrix bmOut = estimInternal(m1Map, m2Map, node.getOp());
+		node.setSparsityInformation(bmOut); // memorize boolean matrix
+		return bmOut;
 	}
 
 	private static BitsetMatrix estimInternal(BitsetMatrix m1Map, BitsetMatrix m2Map, OpCode op) {
@@ -213,6 +218,13 @@ public class EstimatorBitsetMM extends SparsityEstimator
 		//protected abstract BitsetMatrix diag();
 		
 		//protected abstract BitsetMatrix reshape(int rows, int cols, boolean byrow);
+
+		@Override
+		public String toString() {
+			StringBuilder sb = new StringBuilder();
+			sb.append(this.getClass().getSimpleName() + " w/ average sparsity of " + getAvgSparsity());
+			return sb.toString();
+		}
 	}
 	
 	public BitsetMatrix createBitset(int m, int n) {

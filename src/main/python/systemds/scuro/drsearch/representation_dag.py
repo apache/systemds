@@ -51,6 +51,22 @@ import time
 from collections import Counter, OrderedDict, defaultdict, deque
 
 
+def apply_aggregated_representation(modality, aggregated_representation):
+    """Apply an ``AggregatedRepresentation`` through the modality where it
+    knows how, and directly otherwise.
+
+    ``AggregatedRepresentation`` is dispatched as
+    ``operation.transform(modality)`` instead of through a method on the
+    modality, so a container modality never gets the chance to fan it out
+    over what it contains. ``PairedModality`` exposes
+    ``apply_aggregated_representation`` for exactly that.
+    """
+    fan_out = getattr(modality, "apply_aggregated_representation", None)
+    if fan_out is not None:
+        return fan_out(aggregated_representation)
+    return aggregated_representation.transform(modality)
+
+
 def pushdown_aggregation_for_node(
     node_parameters: Optional[Dict[str, Any]],
 ) -> Optional[AggregatedRepresentation]:
@@ -419,7 +435,12 @@ class RepresentationDag:
                     elif isinstance(node_operation, DimensionalityReduction):
                         result = input_mods[0].dimensionality_reduction(node_operation)
                     elif isinstance(node_operation, AggregatedRepresentation):
-                        result = node_operation.transform(input_mods[0])
+                        result = apply_aggregated_representation(
+                            input_mods[0], node_operation
+                        )
+                    # Alignment graph integration (not enabled yet):
+                    # elif isinstance(node_operation, AlignedRepresentation):
+                    #     result = node_operation.transform(input_mods[0])
                     elif isinstance(node_operation, UnimodalRepresentation):
                         if rep_cache is not None:
                             result = rep_cache[node_operation.name]

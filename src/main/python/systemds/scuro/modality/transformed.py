@@ -140,7 +140,11 @@ class TransformedModality(Modality):
             self, context_operator, self_contained=self.self_contained
         )
         start = time.time()
-        transformed_modality.data = context_operator.execute(self)
+        # Context operators that only annotate metadata (e.g. the
+        # SentenceBoundarySplitIndices family records text spans) return None.
+        # Keep the original data in that case, as UnimodalModality.context does.
+        data = context_operator.execute(self)
+        transformed_modality.data = self.data if data is None else data
         set_valid_windows(
             transformed_modality, getattr(context_operator, "valid_windows", None)
         )

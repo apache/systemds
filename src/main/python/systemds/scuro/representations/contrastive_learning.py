@@ -19,16 +19,19 @@
 #
 # -------------------------------------------------------------
 import copy
+from functools import reduce
+import random
 
 
 class ContrasitveLearning:
     @staticmethod
     def execute(
-        input_first_modality,
-        input_second_modality,
-        input_first_extensions,
-        input_second_extensions,
+        input_anchor_modality,
+        input_augmentation_modality,
+        input_anchor_extensions,
+        input_augmentation_extensions,
         metadata_matching_function,
+        max_negatives_per_positive=float("inf"),
     ):
         # Add check for same dimensionality of input modlities and extensions
 
@@ -44,38 +47,72 @@ class ContrasitveLearning:
 
             return modality
 
-        first_modality = empty_modality_copy(input_first_modality)
-        second_modality = empty_modality_copy(input_second_modality)
-        first_extensions = empty_modality_copy(input_first_extensions)
-        second_extensions = empty_modality_copy(input_second_extensions)
+        anchor_modality = empty_modality_copy(input_anchor_modality)
+        augmentation_modality = empty_modality_copy(input_augmentation_modality)
+        anchor_extensions = empty_modality_copy(input_anchor_extensions)
+        augmentation_extensions = empty_modality_copy(input_augmentation_extensions)
 
         labels = []
 
-        for i in range(len(input_first_modality.data)):
-            for j in range(len(input_second_modality.data)):
-                first_modality.data.append(input_first_modality.data[i])
-                first_modality.metadata.append(input_first_modality.metadata[i])
+        augmentation_modality_length = len(input_augmentation_modality.data)
+        for i in range(len(input_anchor_modality.data)):
+            for j in range(augmentation_modality_length):
+                anchor_modality.data.append(input_anchor_modality.data[i])
+                anchor_modality.metadata.append(input_anchor_modality.metadata[i])
 
-                for m, input_m in zip(first_extensions, input_first_extensions):
+                for m, input_m in zip(anchor_extensions, input_anchor_extensions):
                     m.data.append(input_m.data[i])
                     m.metadata.append(input_m.metadata[i])
 
-                second_modality.data.append(input_second_modality.data[j])
-                second_modality.metadata.append(input_second_modality.metadata[j])
+                augmentation_modality.data.append(input_augmentation_modality.data[j])
+                augmentation_modality.metadata.append(
+                    input_augmentation_modality.metadata[j]
+                )
 
-                for m, input_m in zip(second_extensions, input_second_extensions):
+                for m, input_m in zip(
+                    augmentation_extensions, input_augmentation_extensions
+                ):
                     m.data.append(input_m.data[j])
                     m.metadata.append(input_m.metadata[j])
 
                 if metadata_matching_function(
-                    input_first_modality.metadata[i], input_second_modality.metadata[j]
+                    input_anchor_modality.metadata[i],
+                    input_augmentation_modality.metadata[j],
                 ):
                     labels.append(True)
                 else:
                     labels.append(False)
 
+            if max_negatives_per_positive == float("inf"):
+                continue
+
+            new_labels = labels[-augmentation_modality_length:]
+            n_positives = new_labels.count(True)
+            max_new_negatives = n_positives * max_negatives_per_positive
+            negatives_indices = [
+                m + len(labels) - augmentation_modality_length
+                for m in range(augmentation_modality_length)
+                if not new_labels[m]
+            ]
+            to_remove = random.sample(
+                negatives_indices, k=max(len(negatives_indices) - max_new_negatives, 0)
+            )
+
+            for k in sorted(to_remove, reverse=True):
+                labels.pop(k)
+                for mod in (
+                    [
+                        anchor_modality,
+                        augmentation_modality,
+                    ]
+                    + anchor_extensions
+                    + augmentation_extensions
+                ):
+                    mod.data.pop(k)
+                    mod.metadata.pop(k)
+
         return (
-            [first_modality] + first_extensions,
-            [second_modality] + second_extensions,
+            [anchor_modality] + anchor_extensions,
+            [augmentation_modality] + augmentation_extensions,
             labels,
         )

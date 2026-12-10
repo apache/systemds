@@ -66,13 +66,13 @@ public class EstimatorLayeredGraph extends SparsityEstimator {
 		//List<OpCode> ops = getOps(root, new ArrayList<>());
 		//List<LayeredGraph> LGs = new ArrayList<>();
 		SparsityInformation outSpInfo = root.getSparsityInformation();
-		if(outSpInfo == null) {
+		if(!(outSpInfo instanceof LayeredGraph)) {
 			outSpInfo = traverse(root);
 		}
 		return outSpInfo;
 	}
 
-	public LayeredGraph traverse(MMNode node) {
+	private LayeredGraph traverse(MMNode node) {
 		if(node == null)
 			return null;
 		if(node.getLeft() == null || (node.getRight() == null && node.getOp().isBinaryOp()))
@@ -527,6 +527,13 @@ public class EstimatorLayeredGraph extends SparsityEstimator {
 				m.add(new MatrixBlock(rows, cols, arr));
 			}
 			return m;
+		}
+
+		@Override
+		public String toString() {
+			StringBuilder sb = new StringBuilder();
+			sb.append(this.getClass().getSimpleName() + " w/ average sparsity of " + getAvgSparsity());
+			return sb.toString();
 		}
 
 		private static class Node {

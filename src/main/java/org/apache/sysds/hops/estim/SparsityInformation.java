@@ -66,4 +66,6 @@ public abstract class SparsityInformation {
 	public DataCharacteristics deriveDataCharacteristics() {
 		return new MatrixCharacteristics(getNumRows(), getNumColumns(), getNnz());
 	}
+
+	public abstract String toString();
 }

@@ -32,12 +32,8 @@ public class EstimatorBasicAvg extends SparsityEstimator
 	@Override
 	public SparsityInformation estim(MMNode root) {
 		SparsityInformation outSparsity = root.getSparsityInformation();
-		if(outSparsity == null) {
-			ScalarSparsity leftSparsity = getCachedSparsityInformation(root.getLeft());
-			ScalarSparsity rightSparsity = getCachedSparsityInformation(root.getRight());
-
-			outSparsity = estimIntern(leftSparsity, rightSparsity, root.getOp());
-			root.setSparsityInformation(outSparsity);
+		if(!(outSparsity instanceof ScalarSparsity)) {
+			outSparsity = estimIntern(root);
 		}
 		return outSparsity;
 	}
@@ -92,6 +88,15 @@ public class EstimatorBasicAvg extends SparsityEstimator
 		MMNode node = new MMNode(mb);
 		obtainSparsityInformation(node);
 		return node;
+	}
+
+	private ScalarSparsity estimIntern(MMNode node) {
+		ScalarSparsity leftSparsity = getCachedSparsityInformation(node.getLeft());
+		ScalarSparsity rightSparsity = getCachedSparsityInformation(node.getRight());
+
+		ScalarSparsity ssOut = estimIntern(leftSparsity, rightSparsity, node.getOp());
+		node.setSparsityInformation(ssOut);
+		return ssOut;
 	}
 
 	private ScalarSparsity estimIntern(MatrixBlock mb1, MatrixBlock mb2, OpCode op) {
@@ -160,6 +165,13 @@ public class EstimatorBasicAvg extends SparsityEstimator
 		@Override
 		public double getAvgSparsity() {
 			return _spar_val;
+		}
+
+		@Override
+		public String toString() {
+			StringBuilder sb = new StringBuilder();
+			sb.append(this.getClass().getSimpleName() + " w/ sparsity value of " + _spar_val);
+			return sb.toString();
 		}
 	}
 }

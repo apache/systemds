@@ -150,6 +150,76 @@ public class LibMatrixBincell {
 		}
 		return ret;
 	}
+
+
+public static void uncellOpInPlaceDense(MatrixBlock block, UnaryOperator op) {
+	if(block.getDenseBlock() == null)
+			block.allocateDenseBlock(false);
+
+		DenseBlock dense = block.getDenseBlock();
+		long nnz = 0;
+
+		for(int bi = 0; bi < dense.numBlocks(); bi++) {
+			double[] values = dense.valuesAt(bi);
+			int len = dense.size(bi);
+
+			for(int i = 0; i < len; i++) {
+				double value = op.fn.execute(values[i]);
+				values[i] = value;
+				if(value != 0)
+					nnz++;
+			}
+		}
+
+		block.setNonZeros(nnz);
+	}
+
+	public static void uncellOpInPlaceSparse(MatrixBlock block, UnaryOperator op) {
+	if(!op.sparseSafe)
+			throw new DMLRuntimeException(
+				"Unary operation is not sparse-safe: " + op.fn);
+
+		SparseBlock sparse = block.getSparseBlock();
+
+		if(sparse == null || block.isEmptyBlock(false)) {
+			block.setNonZeros(0);
+			return;
+		}
+
+		if(!(sparse instanceof SparseBlockMCSR)) {
+			block.setSparseBlock(
+				SparseBlockFactory.copySparseBlock(
+					SparseBlock.Type.MCSR, sparse, false));
+			sparse = block.getSparseBlock();
+		}
+
+		long nnz = 0;
+
+		for(int r = 0; r < block.getNumRows(); r++) {
+			if(sparse.isEmpty(r))
+				continue;
+
+			int pos = sparse.pos(r);
+			int size = sparse.size(r);
+			int[] indexes = sparse.indexes(r);
+			double[] values = sparse.values(r);
+
+			SparseRowVector row = new SparseRowVector(size);
+
+			for(int j = pos; j < pos + size; j++) {
+				double value = op.fn.execute(values[j]);
+
+				if(value != 0) {
+					row.append(indexes[j], value);
+					nnz++;
+				}
+			}
+
+			sparse.set(r, row, false);
+		}
+
+		block.setNonZeros(nnz);
+	}
 	
 	public static MatrixBlock bincellOpScalar(MatrixBlock m1, MatrixBlock ret, ScalarOperator op, int k) {
 		// estimate the sparsity structure of result matrix

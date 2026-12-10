@@ -3030,6 +3030,25 @@ public class MatrixBlock extends MatrixValue implements CacheBlock<MatrixBlock>,
 		return ret;
 	}
 
+	public MatrixBlock unaryOperationsInPlace(UnaryOperator op) {
+		if(LibMatrixAgg.isSupportedUnaryOperator(op))
+			throw new DMLRuntimeException(
+				"In-place cumulative unary operation is not supported: " + op.fn);
+
+		if(isInSparseFormat()) {
+			if(!op.sparseSafe)
+				throw new DMLRuntimeException(
+					"Sparse-unsafe unary operation cannot run in place: " + op.fn);
+
+			LibMatrixBincell.uncellOpInPlaceSparse(this, op);
+		}
+		else {
+			LibMatrixBincell.uncellOpInPlaceDense(this, op);
+		}
+
+		return this;
+	}
+
 	public final MatrixBlock binaryOperations(BinaryOperator op, MatrixValue thatValue){
 		return binaryOperations(op, thatValue, null);
 	}

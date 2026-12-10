@@ -37,8 +37,7 @@ import org.apache.sysds.utils.stats.InfrastructureAnalyzer;
 public class TransposePerf {
 
 	public enum Mode {
-		DENSE_DENSE(false, false), DENSE_SPARSE(false, true),
-		SPARSE_DENSE(true, false);
+		DENSE_DENSE(false, false), DENSE_SPARSE(false, true), SPARSE_DENSE(true, false);
 
 		public final boolean sparseIn;
 		public final boolean sparseOut;
@@ -49,7 +48,7 @@ public class TransposePerf {
 		}
 	}
 
-	private static final int[][] SHAPES = {{1000, 1000}, {3000, 3000}};
+	private static final int[][] SHAPES = {{1000, 1000}, {2000, 2000}, {3000, 3000}};
 	private static final double[] SPARSITIES = {0.5, 0.4, 0.3, 0.2, 0.1, 0.05, 0.01, 0.001, 0.0001};
 	private static final Mode[] MODES = {Mode.DENSE_DENSE, Mode.DENSE_SPARSE, Mode.SPARSE_DENSE};
 
@@ -62,7 +61,7 @@ public class TransposePerf {
 	}
 
 	public void sweep(int[][] shapes, double[] sparsities, Mode[] modes, int k) {
-		System.out.println("mode,rows,cols,sparsity,nnz,k,in_sparse,out_sparse,median_ms,mean_ms,min_ms");
+		System.out.println("mode,rows,cols,sparsity,nnz,k,in_sparse,out_sparse,median_ms,p25_ms,p75_ms,min_ms");
 		for(int[] shape : shapes)
 			for(double sp : sparsities) {
 				MatrixBlock base = TestUtils.generateTestMatrixBlock(shape[0], shape[1], -1, 1, sp, 7);
@@ -81,17 +80,24 @@ public class TransposePerf {
 			LibMatrixReorg.transpose(in, out[0], k);
 		};
 		TimingUtils.time(f, warmup);
-		double[] t = TimingUtils.time(f, reps);
+		double[] t = new double[reps];
+		for(int i = 0; i < reps; i++) {
+			out[0] = null;
+			System.gc();
+			TimingUtils.time(f, t, i);
+		}
+
 		Arrays.sort(t);
 
 		double median = t[t.length / 2];
-		double mean = Arrays.stream(t).average().orElse(0);
+		double p25 = t[t.length / 4];
+		double p75 = t[t.length * 3 / 4];
 		double min = t[0];
 
-		System.out.printf(Locale.ROOT, "%s,%d,%d,%.2e,%d,%d,%b,%b,%.4f,%.4f,%.4f%n",
+		System.out.printf(Locale.ROOT, "%s,%d,%d,%.2e,%d,%d,%b,%b,%.4f,%.4f,%.4f,%.4f%n",
 			mode, in.getNumRows(), in.getNumColumns(), in.getSparsity(), in.getNonZeros(), k,
 			in.isInSparseFormat(), out[0].isInSparseFormat(),
-			median, mean, min);
+			median, p25, p75, min);
 	}
 
 	public static void main(String[] args) {

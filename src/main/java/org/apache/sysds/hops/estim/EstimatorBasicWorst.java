@@ -38,7 +38,7 @@ public class EstimatorBasicWorst extends SparsityEstimator
 	public SparsityInformation estim(MMNode root) {
 		SparsityInformation outSparsity = root.getSparsityInformation();
 		if(!(outSparsity instanceof ScalarSparsity)) {
-			estimIntern(root);
+			outSparsity = estimIntern(root);
 		}
 		return outSparsity;
 	}

@@ -60,7 +60,7 @@
 
 m_steplmevolutionary = function(Matrix[Double] X, Matrix[Double] y, Integer icpt = 0,
   Double reg = 1e-7, Double tol = 1e-7, Integer maxi = 0,
-  Boolean verbose = TRUE, Integer generations = 3, Integer seed = 42)
+  Boolean verbose = TRUE, Integer generations = 3, Integer seed = 42, Boolean local_search = TRUE)
   return(Matrix[Double] B, Matrix[Double] S)
 {
    if (generations < 1) {
@@ -168,33 +168,34 @@ m_steplmevolutionary = function(Matrix[Double] X, Matrix[Double] y, Integer icpt
 
           population = next_population;
         }
+         best_mask = population[1, ];
+         if (verbose) {
+                 print("Best AIC after " + generations + " generations: " + best_candidate_aic);
+             }
+         if (local_search) {
+             for (feature in 1:ncol(X_orig)) {
+                 mutated_mask = abs(best_mask - (feature_positions == feature));
 
-        best_mask = population[1, ];
-        if (verbose) {
-                print("Best AIC after " + generations + " generations: " + best_candidate_aic);
-            }
+                 if (sum(mutated_mask) > 0) {
+                     X_mutated = removeEmpty(target=X_orig, margin="cols", select=mutated_mask);
 
-        for (feature in 1:ncol(X_orig)) {
-          mutated_mask = abs(best_mask - (feature_positions == feature));
+                     [aic_mutated, beta_mutated] = linear_regression(
+                         X_mutated, y, icpt, reg, tol, maxi, verbose);
 
-          if (sum(mutated_mask) > 0) {
-            X_mutated = removeEmpty(target=X_orig, margin="cols", select=mutated_mask);
-            [aic_mutated, beta_mutated] = linear_regression(
-              X_mutated, y, icpt, reg, tol, maxi, verbose);
+                     if (aic_mutated < best_candidate_aic) {
+                         best_mask = mutated_mask;
+                         best_candidate_aic = aic_mutated;
 
-            if (aic_mutated < best_candidate_aic) {
-              best_mask = mutated_mask;
-              best_candidate_aic = aic_mutated;
-              if (verbose) {
-                    print("Accepted flip at feature " + feature + ": AIC = " + aic_mutated);
-              }
-            }
-          }
-        }
-
-        if (verbose) {
-                    print("Best AIC after mutation pass: " + best_candidate_aic);
-                }
+                         if (verbose) {
+                             print("Accepted flip at feature " + feature + ": AIC = " + aic_mutated);
+                         }
+                     }
+                 }
+             }
+             if (verbose) {
+               print("Best AIC after mutation pass: " + best_candidate_aic);
+             }
+         }
 
         # Build the list of selected feature indices explicitly.
         selected_count = as.integer(sum(best_mask));

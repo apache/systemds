@@ -22,7 +22,7 @@
 X = read($1);
 y = read($2);
 
-[C, S] = steplmevolutionary(X = X, y = y, icpt = 1, generations = 5, verbose = FALSE);
+[C, S] = steplmevolutionary(X = X, y = y, icpt = 1, generations = 5, verbose = FALSE, local_search = TRUE);
 
 write(C, $3);
 write(S, $4);

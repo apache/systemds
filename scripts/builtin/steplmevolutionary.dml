@@ -20,10 +20,12 @@
 #-------------------------------------------------------------
 
 # Evolutionary feature selection for linear regression.
-# Start with two random nonempty feature masks.
+# Initialize the population with the two best individual features based on AIC.
+# Determine the number of generations dynamically if not specified.
 # Each generation creates two offspring by flipping one random bit per parent.
 # Evaluate parents and offspring using AIC and retain the two best candidates.
-# Finally, apply one greedy bit-flip improvement pass and fit the selected model.
+# Optionally apply a final greedy bit-flip improvement pass.
+# Fit the final model using the selected features.
 # The seed parameter makes the random search reproducible.
 #
 # .. code-block:: 
@@ -50,6 +52,11 @@
 # tol      Tolerance threshold to train until achieved
 # maxi     Maximum iterations 0 means until tolerance is reached
 # verbose  Indicator for verbose debug output
+# generations   Number of generations (0 = automatic).
+#               Uses the number of features up to 100,
+#               then grows logarithmically.
+# seed          Random seed for reproducible mutations.
+# local_search  Enable the final local search (default: TRUE).
 # ------------------------------------------------------------------------------------------
 #
 # OUTPUT:
@@ -60,11 +67,11 @@
 
 m_steplmevolutionary = function(Matrix[Double] X, Matrix[Double] y, Integer icpt = 0,
   Double reg = 1e-7, Double tol = 1e-7, Integer maxi = 0,
-  Boolean verbose = TRUE, Integer generations = 3, Integer seed = 42, Boolean local_search = TRUE)
+  Boolean verbose = TRUE, Integer generations = 0, Integer seed = 42, Boolean local_search = TRUE)
   return(Matrix[Double] B, Matrix[Double] S)
 {
-  if (generations < 1) {
-        stop("generations must be at least 1.");
+  if (generations < 0) {
+        stop("generations must be non-negative.");
   }
   if( icpt!=0 & icpt!=1 & icpt!=2 )
     stop("Invalid steplm invocation with icpt="+icpt+" (valid values: 0,1,2).");
@@ -90,8 +97,23 @@ m_steplmevolutionary = function(Matrix[Double] X, Matrix[Double] y, Integer icpt
 
   num_features = ncol(X_orig);
 
+  # Determine the number of generations
+  if (generations == 0) {
+      if (num_features <= 100) {
+          generations = num_features;
+      } else {
+          generations = as.integer(
+              ceil(100 + log(num_features / 100)));
+      }
+  }
+  if (verbose) {
+      print("Number of generations: " + generations);
+  }
+
+  # Initialize AIC scores for individual features
   initial_scores = matrix(0, rows=1, cols=num_features);
 
+  # Evaluate each feature independently using linear regression.
   for (feature in 1:num_features) {
       X_single = X_orig[, feature];
 
@@ -111,6 +133,7 @@ m_steplmevolutionary = function(Matrix[Double] X, Matrix[Double] y, Integer icpt
           rowIndexMin(remaining_initial_scores));
   }
 
+  # Create the initial population using the two best features.
   population = matrix(0, rows=2, cols=num_features);
 
   population[1, first_feature] = 1;

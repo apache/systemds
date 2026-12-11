@@ -63,13 +63,11 @@ m_steplmevolutionary = function(Matrix[Double] X, Matrix[Double] y, Integer icpt
   Boolean verbose = TRUE, Integer generations = 3, Integer seed = 42, Boolean local_search = TRUE)
   return(Matrix[Double] B, Matrix[Double] S)
 {
-   if (generations < 1) {
+  if (generations < 1) {
         stop("generations must be at least 1.");
-   }
+  }
   if( icpt!=0 & icpt!=1 & icpt!=2 )
     stop("Invalid steplm invocation with icpt="+icpt+" (valid values: 0,1,2).");
-
-
 
   if(verbose)
     print("BEGIN EVOLUTIONARY FEATURE SELECTION");
@@ -90,21 +88,38 @@ m_steplmevolutionary = function(Matrix[Double] X, Matrix[Double] y, Integer icpt
     print("Best AIC without any features: " + AIC_best_orig);
   boa_ncol = ncol(X_orig) + as.integer(icpt!=0);
 
-            num_features = ncol(X_orig);
+  num_features = ncol(X_orig);
 
-            # Create two random feature masks.
-            initial_draws = rand(
-              rows=2, cols=num_features, min=0, max=1,
-              sparsity=1.0, seed=seed);
+  initial_scores = matrix(0, rows=1, cols=num_features);
 
-            population = (initial_draws >= 0.5);
+  for (feature in 1:num_features) {
+      X_single = X_orig[, feature];
 
-            # Ensure that each candidate contains at least one feature.
-            for (candidate in 1:2) {
-              if (sum(population[candidate, ]) == 0) {
-                population[candidate, 1] = 1;
-              }
-            }
+      [aic_single, beta_single] = linear_regression(
+          X_single, y, icpt, reg, tol, maxi, verbose);
+
+      initial_scores[1, feature] = aic_single;
+  }
+
+  first_feature = as.scalar(rowIndexMin(initial_scores));
+  second_feature = first_feature;
+
+  if (num_features > 1) {
+      remaining_initial_scores = initial_scores;
+      remaining_initial_scores[1, first_feature] = Inf;
+      second_feature = as.scalar(
+          rowIndexMin(remaining_initial_scores));
+  }
+
+  population = matrix(0, rows=2, cols=num_features);
+
+  population[1, first_feature] = 1;
+  population[2, second_feature] = 1;
+
+  if (verbose) {
+      print("Initial population:");
+      print(population);
+  }
 
         best_candidate_aic = Inf;
 

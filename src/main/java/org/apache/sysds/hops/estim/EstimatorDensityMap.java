@@ -53,9 +53,9 @@ public class EstimatorDensityMap extends SparsityEstimator
 	}
 	
 	@Override
-	public SparsityInformation estim(MMNode root) {
-		SparsityInformation outSpInfo = root.getSparsityInformation();
-		if(!(outSpInfo instanceof DensityMap)) {
+	public DensityMap estim(MMNode root) {
+		DensityMap outSpInfo = getCachedSparsityInformation(root);
+		if(outSpInfo == null) {
 			outSpInfo = estimIntern(root);
 		}
 		return outSpInfo;
@@ -85,34 +85,34 @@ public class EstimatorDensityMap extends SparsityEstimator
 	}
 
 	@Override
-	public MMNode getInputMMNode(MatrixBlock mb) {
-		MMNode node = new MMNode(mb);
-		getCachedSparsityInformation(node);
-		return node;
-	}
-
-	private DensityMap getCachedSparsityInformation(MMNode node) {
+	protected DensityMap getCachedSparsityInformation(MMNode node) {
 		if(node == null)
 			return null;
-		//ensure sparsity information is properly cached and reused
-		if(node.isLeaf() && node.getSparsityInformation() == null && node.getData() != null)
-			node.setSparsityInformation(new DensityMap(node.getData(), _b));
-		else if(!node.isLeaf())
-			estim(node); //recursively obtain sparsity information
-		return (DensityMap)node.getSparsityInformation();
+		// reuse cached sparsity information
+		if(node.getSparsityInformation() instanceof DensityMap spOut)
+			return spOut;
+		else
+			return null;
 	}
 
 	private DensityMap estimIntern(MMNode node) {
-		DensityMap m1Map = getCachedSparsityInformation(node.getLeft());
-		DensityMap m2Map = getCachedSparsityInformation(node.getRight());
+		DensityMap spOut = null;
+		if(node.isLeaf()) {
+			if(node.getData() != null)
+				spOut = new DensityMap(node.getData(), _b);
+		}
+		else {
+			DensityMap m1Map = estim(node.getLeft());
+			DensityMap m2Map = estim(node.getRight());
 
-		if(m1Map == null || (m2Map == null && node.getOp().isBinaryOp()))
-			return null;
+			if(m1Map == null || (m2Map == null && node.getOp().isBinaryOp()))
+				return null;
 
-		//estimate output density map and sparsity
-		DensityMap dmOut = estimIntern(m1Map, m2Map, node.getOp());
-		node.setSparsityInformation(dmOut); //memoize density map
-		return dmOut;
+			// estimate output density map and sparsity
+			spOut = estimIntern(m1Map, m2Map, node.getOp());
+		}
+		node.setSparsityInformation(spOut); // memoize density map
+		return spOut;
 	}
 
 	/**

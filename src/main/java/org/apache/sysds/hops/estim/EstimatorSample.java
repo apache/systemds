@@ -21,6 +21,7 @@ package org.apache.sysds.hops.estim;
 
 import org.apache.commons.lang3.NotImplementedException;
 import org.apache.sysds.hops.OptimizerUtils;
+import org.apache.sysds.hops.estim.EstimatorBasicAvg.ScalarSparsity;
 import org.apache.sysds.runtime.DMLRuntimeException;
 import org.apache.sysds.runtime.data.DenseBlock;
 import org.apache.sysds.runtime.data.SparseBlock;
@@ -63,7 +64,7 @@ public class EstimatorSample extends SparsityEstimator
 	}
 	
 	@Override
-	public SparsityInformation estim(MMNode root) {
+	public ScalarSparsity estim(MMNode root) {
 		LOG.warn("Recursive estimates not supported by EstimatorSample, falling back to EstimatorBasicAvg.");
 		return new EstimatorBasicAvg().estim(root);
 	}
@@ -169,7 +170,12 @@ public class EstimatorSample extends SparsityEstimator
 	public double estim(MatrixBlock m, OpCode op) {
 		return estim(m, null, op);
 	}
-	
+
+	@Override
+	protected SparsityInformation getCachedSparsityInformation(MMNode node) {
+		throw new UnsupportedOperationException("Not implemented yet.");
+	}
+
 	private static int[] computeColumnNnz(MatrixBlock in, int[] ix) {
 		int[] nnz = new int[in.getNumColumns()];
 		//count column nnz brute force or selective
@@ -196,11 +202,6 @@ public class EstimatorSample extends SparsityEstimator
 		for(int i=0; i<ix.length; i++)
 			ret[i] = nnz[ix[i]];
 		return ret;
-	}
-
-	@Override
-	public MMNode getInputMMNode(MatrixBlock mb) {
-		throw new UnsupportedOperationException("Not implemented yet.");
 	}
 
 	private static int[] computeRowNnz(MatrixBlock in, int[] ix) {

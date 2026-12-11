@@ -54,9 +54,9 @@ public class EstimatorBitsetMM extends SparsityEstimator
 	}
 	
 	@Override
-	public SparsityInformation estim(MMNode root) {
-		SparsityInformation outSpInfo = root.getSparsityInformation();
-		if(!(outSpInfo instanceof BitsetMatrix)) {
+	public BitsetMatrix estim(MMNode root) {
+		BitsetMatrix outSpInfo = getCachedSparsityInformation(root);
+		if(outSpInfo == null) {
 			outSpInfo = estimIntern(root);
 		}
 		return outSpInfo;
@@ -91,30 +91,30 @@ public class EstimatorBitsetMM extends SparsityEstimator
 	}
 
 	@Override
-	public MMNode getInputMMNode(MatrixBlock mb) {
-		MMNode node = new MMNode(mb);
-		getCachedSparsityInformation(node);
-		return node;
-	}
-
-	private BitsetMatrix getCachedSparsityInformation(MMNode node) {
+	protected BitsetMatrix getCachedSparsityInformation(MMNode node) {
 		if(node == null)
 			return null;
-		//ensure sparsity information is properly cached and reused
-		if(node.isLeaf() && node.getSparsityInformation() == null && node.getData() != null)
-			node.setSparsityInformation(createBitset(node.getData()));
-		else if( !node.isLeaf() )
-			estim(node); //recursively obtain sparsity information
-		return (BitsetMatrix)node.getSparsityInformation();
+		// reuse cached sparsity information
+		if(node.getSparsityInformation() instanceof BitsetMatrix spOut)
+			return spOut;
+		else
+			return null;
 	}
 
 	private BitsetMatrix estimIntern(MMNode node) {
-		BitsetMatrix m1Map = getCachedSparsityInformation(node.getLeft());
-		BitsetMatrix m2Map = getCachedSparsityInformation(node.getRight());
+		BitsetMatrix spOut = null;
+		if(node.isLeaf()) {
+			if(node.getData() != null)
+				spOut = createBitset(node.getData());
+		}
+		else {
+			BitsetMatrix m1Map = estim(node.getLeft());
+			BitsetMatrix m2Map = estim(node.getRight());
 
-		BitsetMatrix bmOut = estimInternal(m1Map, m2Map, node.getOp());
-		node.setSparsityInformation(bmOut); // memorize boolean matrix
-		return bmOut;
+			spOut = estimInternal(m1Map, m2Map, node.getOp());
+		}
+		node.setSparsityInformation(spOut); // memorize boolean matrix
+		return spOut;
 	}
 
 	private static BitsetMatrix estimInternal(BitsetMatrix m1Map, BitsetMatrix m2Map, OpCode op) {

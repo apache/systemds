@@ -61,12 +61,12 @@ public class EstimatorLayeredGraph extends SparsityEstimator {
 	}
 	
 	@Override
-	public SparsityInformation estim(MMNode root) {
+	public LayeredGraph estim(MMNode root) {
 		//List<MatrixBlock> leafs = getMatrices(root, new ArrayList<>());
 		//List<OpCode> ops = getOps(root, new ArrayList<>());
 		//List<LayeredGraph> LGs = new ArrayList<>();
-		SparsityInformation outSpInfo = root.getSparsityInformation();
-		if(!(outSpInfo instanceof LayeredGraph)) {
+		LayeredGraph outSpInfo = getCachedSparsityInformation(root);
+		if(outSpInfo == null) {
 			outSpInfo = traverse(root);
 		}
 		return outSpInfo;
@@ -75,22 +75,28 @@ public class EstimatorLayeredGraph extends SparsityEstimator {
 	private LayeredGraph traverse(MMNode node) {
 		if(node == null)
 			return null;
-		if(node.getLeft() == null || (node.getRight() == null && node.getOp().isBinaryOp()))
-			return null;
-		LayeredGraph retL = traverse(node.getLeft());
-		LayeredGraph retR = traverse(node.getRight());
+		LayeredGraph spOut = null;
+		if(node.isLeaf()) {
+			if(node.getData() != null)
+				spOut = new LayeredGraph(node.getData(), _rounds, _seeds.nextInt());
+		}
+		else {
+			if(node.getLeft() == null || (node.getRight() == null && node.getOp().isBinaryOp()))
+				return null;
+			LayeredGraph retL = estim(node.getLeft());
+			LayeredGraph retR = estim(node.getRight());
 
-		LayeredGraph ret, left, right;
-		left = (node.getLeft().getData() == null)
-			? retL : new LayeredGraph(node.getLeft().getData(), _rounds, _seeds.nextInt());
-		right = (node.getRight() == null || node.getRight().getData() == null)
-			? retR : new LayeredGraph(node.getRight().getData(), _rounds, _seeds.nextInt());
+			LayeredGraph left, right;
+			left = (node.getLeft().getData() == null)
+				? retL : new LayeredGraph(node.getLeft().getData(), _rounds, _seeds.nextInt());
+			right = (node.getRight() == null || node.getRight().getData() == null)
+				? retR : new LayeredGraph(node.getRight().getData(), _rounds, _seeds.nextInt());
 
-		ret = estimInternal(left, right, node.getOp());
+			spOut = estimInternal(left, right, node.getOp());
+		}
 
-		node.setSparsityInformation(ret);
-
-		return ret;
+		node.setSparsityInformation(spOut);
+		return spOut;
 	}
 
 	@Override
@@ -120,8 +126,14 @@ public class EstimatorLayeredGraph extends SparsityEstimator {
 	}
 
 	@Override
-	public MMNode getInputMMNode(MatrixBlock mb) {
-		throw new UnsupportedOperationException("Not implemented yet.");
+	protected LayeredGraph getCachedSparsityInformation(MMNode node) {
+		if(node == null)
+			return null;
+		// reuse cached sparsity information
+		if(node.getSparsityInformation() instanceof LayeredGraph spOut)
+			return spOut;
+		else
+			return null;
 	}
 
 	private static LayeredGraph estimInternal(LayeredGraph lg1, LayeredGraph lg2, OpCode op) {

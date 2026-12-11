@@ -55,9 +55,9 @@ public class EstimatorMatrixHistogram extends SparsityEstimator
 	}
 	
 	@Override
-	public SparsityInformation estim(MMNode root) {
-		SparsityInformation outSpInfo = root.getSparsityInformation();
-		if(!(outSpInfo instanceof MatrixHistogram)) {
+	public MatrixHistogram estim(MMNode root) {
+		MatrixHistogram outSpInfo = getCachedSparsityInformation(root);
+		if(outSpInfo == null) {
 			outSpInfo = estimIntern(root);
 		}
 		return outSpInfo;
@@ -88,32 +88,28 @@ public class EstimatorMatrixHistogram extends SparsityEstimator
 	}
 
 	@Override
-	public MMNode getInputMMNode(MatrixBlock mb) {
-		MMNode node = new MMNode(mb);
-		getCachedSparsityInformation(node);
-		return node;
-	}
-
-	private MatrixHistogram getCachedSparsityInformation(MMNode node) {
+	protected MatrixHistogram getCachedSparsityInformation(MMNode node) {
 		if(node == null)
 			return null;
-		// ensure sparsity information is properly cached and reused
-		estim(node); // recursively obtain sparsity information
-		return (MatrixHistogram)node.getSparsityInformation();
+		// reuse cached sparsity information
+		if(node.getSparsityInformation() instanceof MatrixHistogram spOut)
+			return spOut;
+		else
+			return null;
 	}
 
 	private MatrixHistogram estimIntern(MMNode node) {
+		if(node == null)
+			return null;
 		MatrixHistogram mhOut = null;
 		if(node.isLeaf()) {
-			if(node.getData() != null) {
+			if(node.getData() != null)
 				mhOut = new MatrixHistogram(node.getData(), _useExtended);
-				node.setSparsityInformation(mhOut);
-			}
 		}
 		else {
 			// NOTE: not estimateInputs due to handling of topLevel
-			MatrixHistogram h1 = getCachedSparsityInformation(node.getLeft());
-			MatrixHistogram h2 = getCachedSparsityInformation(node.getRight());
+			MatrixHistogram h1 = estim(node.getLeft());
+			MatrixHistogram h2 = estim(node.getRight());
 
 			if(h1 == null || (h2 == null && node.getOp().isBinaryOp()))
 				return null;
@@ -125,8 +121,8 @@ public class EstimatorMatrixHistogram extends SparsityEstimator
 			if( h2 != null && node.getRight() != null )
 				h2.setData(node.getRight().isLeaf() ? node.getRight().getData() : null);
 			mhOut = MatrixHistogram.deriveOutputHistogram(h1, h2, ret, node.getOp(), node.getMisc());
-			node.setSparsityInformation(mhOut);
 		}
+		node.setSparsityInformation(mhOut);
 		return mhOut;
 	}
 

@@ -95,7 +95,13 @@ public abstract class SparsityEstimator
 	 */
 	public abstract double estim(MatrixBlock m, OpCode op);
 
-	public abstract MMNode getInputMMNode(MatrixBlock mb);
+	public MMNode getInputMMNode(MatrixBlock mb) {
+		MMNode node = new MMNode(mb);
+		estim(node);
+		return node;
+	}
+
+	protected abstract SparsityInformation getCachedSparsityInformation(MMNode node);
 
 	protected boolean isExactMetadataOp(OpCode op) {
 		return ArrayUtils.contains(EXACT_META_DATA_OPS, op);

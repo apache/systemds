@@ -24,6 +24,7 @@
 # Determine the number of generations dynamically if not specified.
 # Each generation creates two offspring by flipping one random bit per parent.
 # Evaluate parents and offspring using AIC and retain the two best candidates.
+# Stop early if the relative AIC improvement remains below the threshold for several consecutive generations.
 # Optionally apply a final greedy bit-flip improvement pass.
 # Fit the final model using the selected features.
 # The seed parameter makes the random search reproducible.
@@ -57,6 +58,8 @@
 #               then grows logarithmically.
 # seed          Random seed for reproducible mutations.
 # local_search  Enable the final local search (default: TRUE).
+# thr           Relative AIC improvement threshold (default: 0.001).
+# patience      Number of generations without significant improvement before early stopping (default: 3).
 # ------------------------------------------------------------------------------------------
 #
 # OUTPUT:
@@ -67,11 +70,18 @@
 
 m_steplmevolutionary = function(Matrix[Double] X, Matrix[Double] y, Integer icpt = 0,
   Double reg = 1e-7, Double tol = 1e-7, Integer maxi = 0,
-  Boolean verbose = TRUE, Integer generations = 0, Integer seed = 42, Boolean local_search = TRUE)
+  Boolean verbose = TRUE, Integer generations = 0, Integer seed = 42, Boolean local_search = TRUE, Double thr = 0.001, Integer patience = 3)
   return(Matrix[Double] B, Matrix[Double] S)
 {
   if (generations < 0) {
         stop("generations must be non-negative.");
+  }
+  if (thr < 0) {
+      stop("thr must be non-negative.");
+  }
+
+  if (patience < 1) {
+      stop("patience must be at least 1.");
   }
   if( icpt!=0 & icpt!=1 & icpt!=2 )
     stop("Invalid steplm invocation with icpt="+icpt+" (valid values: 0,1,2).");
@@ -152,7 +162,14 @@ m_steplmevolutionary = function(Matrix[Double] X, Matrix[Double] y, Integer icpt
 
         feature_positions = t(seq(1, num_features, 1));
 
-        for (generation in 1:generations) {
+        # Initialize early stopping variables.
+        previous_best_aic = as.scalar(
+            initial_scores[1, first_feature]);
+        no_improvement = 0;
+        generation = 0;
+
+        while (generation < generations & no_improvement < patience) {
+           generation = generation + 1;
            if (verbose) {
               print("Generation " + generation);
            }
@@ -205,11 +222,24 @@ m_steplmevolutionary = function(Matrix[Double] X, Matrix[Double] y, Integer icpt
           }
 
           population = next_population;
+
+          if (checkAIC(best_candidate_aic, previous_best_aic, thr)) {
+              no_improvement = 0;
+          } else {
+              no_improvement = no_improvement + 1;
+          }
+
+          previous_best_aic = best_candidate_aic;
         }
+
          best_mask = population[1, ];
          if (verbose) {
-                 print("Best AIC after " + generations + " generations: " + best_candidate_aic);
+                 if (generation < generations & no_improvement >= patience) {
+                     print("Early stopping after " + generation + " generations.");
+                 }
+                    print("Best AIC after " + generation + " generations: " + best_candidate_aic);
              }
+
          if (local_search) {
              for (feature in 1:ncol(X_orig)) {
                  mutated_mask = abs(best_mask - (feature_positions == feature));
@@ -309,6 +339,12 @@ reorder_matrix = function(
   seqS = seq(1, nrow(S0));
   P = table(seqS, S0, ncolX, ncolX);
   Y = t(P) %*% B;
+}
+
+checkAIC = function(Double AIC_cur, Double AIC_best, Double thr)
+    return (Boolean R) {
+    R = (AIC_cur < AIC_best) &
+        (AIC_best - AIC_cur > abs(thr * AIC_best));
 }
 
 

@@ -19,18 +19,23 @@
 
 package org.apache.sysds.runtime.frame.data.lib;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+
 import org.apache.sysds.common.Types.ValueType;
 import org.apache.sysds.runtime.DMLRuntimeException;
 import org.apache.sysds.runtime.frame.data.FrameBlock;
 import org.apache.sysds.runtime.functionobjects.ValueComparisonFunction;
-import org.apache.sysds.runtime.instructions.cp.BooleanObject;
-import org.apache.sysds.runtime.instructions.cp.DoubleObject;
-import org.apache.sysds.runtime.instructions.cp.IntObject;
-import org.apache.sysds.runtime.instructions.cp.ScalarObject;
 import org.apache.sysds.runtime.matrix.operators.BinaryOperator;
+import org.apache.sysds.runtime.util.CommonThreadPool;
 import org.apache.sysds.runtime.util.UtilFunctions;
 
 public class FrameLibBinaryOperations {
+
+	public static int PAR_ROW_THRESHOLD = 1024;
 
 	private FrameLibBinaryOperations() {
 		// private constructor.
@@ -56,7 +61,7 @@ public class FrameLibBinaryOperations {
 		// compare output value, incl implicit type promotion if necessary
 		if(bop.fn instanceof ValueComparisonFunction) {
 			ValueComparisonFunction vcomp = (ValueComparisonFunction) bop.fn;
-			out = executeValueComparisons(frameBlock, that, vcomp, outputData);
+			out = executeValueComparisons(frameBlock, that, vcomp, outputData, bop.getNumThreads());
 		}
 		else
 			throw new DMLRuntimeException("Unsupported binary operation on frames (only comparisons supported)");
@@ -65,56 +70,106 @@ public class FrameLibBinaryOperations {
 	}
 
 	private static FrameBlock executeValueComparisons(FrameBlock frameBlock, FrameBlock that,
-		ValueComparisonFunction vcomp, String[][] outputData) {
-		for(int i = 0; i < frameBlock.getNumColumns(); i++) {
-			if(frameBlock.getSchema()[i] == ValueType.STRING || that.getSchema()[i] == ValueType.STRING) {
-				for(int j = 0; j < frameBlock.getNumRows(); j++) {
-					if(checkAndSetEmpty(frameBlock, that, outputData, j, i))
-						continue;
-					String v1 = UtilFunctions.objectToString(frameBlock.get(j, i));
-					String v2 = UtilFunctions.objectToString(that.get(j, i));
-					outputData[j][i] = String.valueOf(vcomp.compare(v1, v2));
-				}
-			}
-			else if(frameBlock.getSchema()[i] == ValueType.FP64 || that.getSchema()[i] == ValueType.FP64 ||
-				frameBlock.getSchema()[i] == ValueType.FP32 || that.getSchema()[i] == ValueType.FP32) {
-				for(int j = 0; j < frameBlock.getNumRows(); j++) {
-					if(checkAndSetEmpty(frameBlock, that, outputData, j, i))
-						continue;
-					// TODO: no new Double object and use primitive doube directly?
-					// TODO: also, in checkAndSetEmpty we have get, here we hae get! should remove those 4 get!
-					ScalarObject so1 = new DoubleObject(Double.parseDouble(frameBlock.get(j, i).toString()));
-					ScalarObject so2 = new DoubleObject(Double.parseDouble(that.get(j, i).toString()));
-					outputData[j][i] = String.valueOf(vcomp.compare(so1.getDoubleValue(), so2.getDoubleValue()));
-				}
-			}
-			else if(frameBlock.getSchema()[i] == ValueType.INT64 || that.getSchema()[i] == ValueType.INT64 ||
-				frameBlock.getSchema()[i] == ValueType.INT32 || that.getSchema()[i] == ValueType.INT32) {
-				for(int j = 0; j < frameBlock.getNumRows(); j++) {
-					if(checkAndSetEmpty(frameBlock, that, outputData, j, i))
-						continue;
-					ScalarObject so1 = new IntObject(Integer.parseInt(frameBlock.get(j, i).toString()));
-					ScalarObject so2 = new IntObject(Integer.parseInt(that.get(j, i).toString()));
-					outputData[j][i] = String.valueOf(vcomp.compare(so1.getLongValue(), so2.getLongValue()));
-				}
-			}
-			else {
-				for(int j = 0; j < frameBlock.getNumRows(); j++) {
-					if(checkAndSetEmpty(frameBlock, that, outputData, j, i))
-						continue;
-					ScalarObject so1 = new BooleanObject(Boolean.parseBoolean(frameBlock.get(j, i).toString()));
-					ScalarObject so2 = new BooleanObject(Boolean.parseBoolean(that.get(j, i).toString()));
-					outputData[j][i] = String.valueOf(vcomp.compare(so1.getBooleanValue(), so2.getBooleanValue()));
-				}
-			}
-		}
-		// TODO: can we also remove these conversions, and instead, use boolean type from the first rather than string[][]?
+		ValueComparisonFunction vcomp, String[][] outputData, int k) {
+		if(k <= 1 || frameBlock.getNumColumns() <= 1)
+			executeValueComparisonsSingleThread(frameBlock, that, vcomp, outputData);
+		else
+			executeValueComparisonsMultiThread(frameBlock, that, vcomp, outputData, k);
+		// TODO: we can also remove these conversions, and instead, use boolean type from the first rather than string[][]. benchmarked it and it has good effect.
 		return new FrameBlock(UtilFunctions.nCopies(frameBlock.getNumColumns(), ValueType.BOOLEAN), outputData);
 	}
 
-	private static boolean checkAndSetEmpty(FrameBlock fb1, FrameBlock fb2, String[][] out, int r, int c) {
-		if(fb1.get(r, c) == null || fb2.get(r, c) == null) {
-			out[r][c] = (fb1.get(r, c) == null && fb2.get(r, c) == null) ? "true" : "false"; // //TODO: no get call again! upper line does this
+	private static void executeValueComparisonsSingleThread(FrameBlock frameBlock, FrameBlock that,
+		ValueComparisonFunction vcomp, String[][] outputData) {
+		for(int i = 0; i < frameBlock.getNumColumns(); i++)
+			executeValueComparisons(frameBlock, that, vcomp, outputData, i, 0, frameBlock.getNumRows());
+	}
+
+	private static void executeValueComparisonsMultiThread(FrameBlock frameBlock, FrameBlock that,
+		ValueComparisonFunction vcomp, String[][] outputData, int k) {
+		final int nCol = frameBlock.getNumColumns();
+		final int nRow = frameBlock.getNumRows();
+		final ExecutorService pool = CommonThreadPool.get(k);
+		final List<Future<?>> f = new ArrayList<>();
+		try {
+			final int rowThreads = Math.max(1, (k * 2) / nCol);
+			final int block = Math.max(((nRow / rowThreads) / 64) * 64, PAR_ROW_THRESHOLD);
+			for(int i = 0; i < nCol; i++) {
+				final int c = i; // final col variable for task
+				for(int r = 0; r < nRow; r += block) {
+					final int rl = r;
+					final int ru = Math.min(nRow, r + block);
+					f.add(pool.submit(() -> executeValueComparisons(frameBlock, that, vcomp, outputData, c, rl, ru)));
+				}
+			}
+			for(Future<?> e : f)
+				e.get();
+		}
+		catch(ExecutionException e) {
+			throw new DMLRuntimeException(e);
+		}
+		catch(InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new DMLRuntimeException(e);
+		}
+		finally {
+			pool.shutdown();
+		}
+	}
+
+	private static void executeValueComparisons(FrameBlock frameBlock, FrameBlock that,
+		ValueComparisonFunction vcomp, String[][] outputData, int i, int rl, int ru) {
+		if(frameBlock.getSchema()[i] == ValueType.STRING || that.getSchema()[i] == ValueType.STRING) {
+			for(int j = rl; j < ru; j++) {
+				Object v1 = frameBlock.get(j, i);
+				Object v2 = that.get(j, i);
+				if(checkAndSetEmpty(v1, v2, outputData, j, i))
+					continue;
+				String s1 = UtilFunctions.objectToString(v1);
+				String s2 = UtilFunctions.objectToString(v2);
+				outputData[j][i] = String.valueOf(vcomp.compare(s1, s2));
+			}
+		}
+		else if(frameBlock.getSchema()[i] == ValueType.FP64 || that.getSchema()[i] == ValueType.FP64 ||
+			frameBlock.getSchema()[i] == ValueType.FP32 || that.getSchema()[i] == ValueType.FP32) {
+			for(int j = rl; j < ru; j++) {
+				Object v1 = frameBlock.get(j, i);
+				Object v2 = that.get(j, i);
+				if(checkAndSetEmpty(v1, v2, outputData, j, i))
+					continue;
+				double d1 = Double.parseDouble(v1.toString());
+				double d2 = Double.parseDouble(v2.toString());
+				outputData[j][i] = String.valueOf(vcomp.compare(d1, d2));
+			}
+		}
+		else if(frameBlock.getSchema()[i] == ValueType.INT64 || that.getSchema()[i] == ValueType.INT64 ||
+			frameBlock.getSchema()[i] == ValueType.INT32 || that.getSchema()[i] == ValueType.INT32) {
+			for(int j = rl; j < ru; j++) {
+				Object v1 = frameBlock.get(j, i);
+				Object v2 = that.get(j, i);
+				if(checkAndSetEmpty(v1, v2, outputData, j, i))
+					continue;
+				long l1 = Integer.parseInt(v1.toString());
+				long l2 = Integer.parseInt(v2.toString());
+				outputData[j][i] = String.valueOf(vcomp.compare(l1, l2));
+			}
+		}
+		else {
+			for(int j = rl; j < ru; j++) {
+				Object v1 = frameBlock.get(j, i);
+				Object v2 = that.get(j, i);
+				if(checkAndSetEmpty(v1, v2, outputData, j, i))
+					continue;
+				boolean b1 = Boolean.parseBoolean(v1.toString());
+				boolean b2 = Boolean.parseBoolean(v2.toString());
+				outputData[j][i] = String.valueOf(vcomp.compare(b1, b2));
+			}
+		}
+	}
+
+	private static boolean checkAndSetEmpty(Object v1, Object v2, String[][] out, int r, int c) {
+		if(v1 == null || v2 == null) {
+			out[r][c] = (v1 == null && v2 == null) ? "true" : "false";
 			return true;
 		}
 		return false;

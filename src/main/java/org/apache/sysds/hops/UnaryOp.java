@@ -191,6 +191,8 @@ public class UnaryOp extends MultiThreadedHop
 	private Lop constructLopsMedian() 
 	{
 		ExecType et = optFindExecType();
+		if(et == ExecType.OOC) //no OOC sort operator exists yet
+			et = ExecType.CP;
 		int k = OptimizerUtils.getConstrainedNumThreads(_maxNumThreads);
 		SortKeys sort = SortKeys.constructSortByValueLop(
 							getInput().get(0).constructLops(), 
@@ -219,6 +221,8 @@ public class UnaryOp extends MultiThreadedHop
 	private Lop constructLopsIQM() 
 	{
 		ExecType et = optFindExecType();
+		if(et == ExecType.OOC) //no OOC sort operator
+			et = ExecType.CP;
 		int k = OptimizerUtils.getConstrainedNumThreads(_maxNumThreads);
 		Hop input = getInput().get(0);
 		SortKeys sort = SortKeys.constructSortByValueLop(
@@ -527,7 +531,8 @@ public class UnaryOp extends MultiThreadedHop
 		//ensure cp exec type for single-node operations
 		if( _op == OpOp1.PRINT || _op == OpOp1.ASSERT || _op == OpOp1.STOP || _op == OpOp1.TYPEOF
 			|| _op == OpOp1.INVERSE || _op == OpOp1.EIGEN || _op == OpOp1.CHOLESKY || _op == OpOp1.DET
-			||_op == OpOp1.SVD || _op == OpOp1.SQRT_MATRIX_JAVA
+			|| _op == OpOp1.SVD || _op == OpOp1.SQRT_MATRIX_JAVA
+			|| (_etype == ExecType.OOC && _op == OpOp1.CAST_AS_FRAME)
 			|| getInput().get(0).getDataType() == DataType.LIST || isMetadataOperation() )
 		{
 			_etype = ExecType.CP;

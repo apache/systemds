@@ -313,7 +313,12 @@ public class LeftIndexingOp  extends Hop
 		
 		if( getInput().get(0).getDataType()==DataType.LIST )
 			_etype = ExecType.CP;
-		
+
+		// keep left indexing ops on small tiles in CP to avoid large lazy OOC chains
+		long blen = ConfigurationManager.getBlocksize();
+		if( _etype == ExecType.OOC && dimsKnown() && OptimizerUtils.estimateSize(getDim1(), getDim2()) <= blen * blen * 8 )
+			_etype = ExecType.CP;
+
 		//mark for recompile (forever)
 		setRequiresRecompileIfNecessary();
 		

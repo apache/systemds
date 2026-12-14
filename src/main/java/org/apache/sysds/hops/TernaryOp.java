@@ -239,6 +239,8 @@ public class TernaryOp extends MultiThreadedHop
 			throw new HopsException("Unexpected operation: " + _op + ", expecting " + OpOp3.QUANTILE + " or " + OpOp3.INTERQUANTILE );
 		
 		ExecType et = optFindExecType();
+		if(et == ExecType.OOC) //no OOC sort operator exists yet
+			et = ExecType.CP;
 		int k = OptimizerUtils.getConstrainedNumThreads(_maxNumThreads);
 		SortKeys sort = SortKeys.constructSortByValueLop(getInput().get(0).constructLops(),
 			getInput().get(1).constructLops(), SortKeys.OperationTypes.WithWeights, 

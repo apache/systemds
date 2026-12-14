@@ -417,9 +417,12 @@ public class RewriteAlgebraicSimplificationDynamic extends HopRewriteRule
 			OpOp2 bop = ((BinaryOp)hi).getOp();
 			Hop left = hi.getInput(0);
 			Hop right = hi.getInput(1);
+			// replication is only redundant for cell-wise ops whose other input has the output shape
+			boolean cellwiseFull = bop.isValidOuter() && left.dimsKnown() && hi.dimsKnown()
+				&& left.getDim1() == hi.getDim1() && left.getDim2() == hi.getDim2();
 			
 			//check for matrix-vector column replication: (A + b %*% ones) -> (A + b)
-			if(    HopRewriteUtils.isMatrixMultiply(right) //matrix mult with datagen
+			if(    cellwiseFull && HopRewriteUtils.isMatrixMultiply(right) //matrix mult with datagen
 				&& HopRewriteUtils.isDataGenOpWithConstantValue(right.getInput(1), 1)
 				&& right.getInput(0).getDim2() == 1 ) //column vector for mv binary
 			{
@@ -430,7 +433,7 @@ public class RewriteAlgebraicSimplificationDynamic extends HopRewriteRule
 				LOG.debug("Applied removeUnnecessaryOuterProduct1 (line "+right.getBeginLine()+")");
 			}
 			//check for matrix-vector row replication: (A + ones %*% b) -> (A + b)
-			else if( HopRewriteUtils.isMatrixMultiply(right) //matrix mult with datagen
+			else if( cellwiseFull && HopRewriteUtils.isMatrixMultiply(right) //matrix mult with datagen
 				&& HopRewriteUtils.isDataGenOpWithConstantValue(right.getInput(0), 1)
 				&& right.getInput(1).getDim1() == 1 ) //row vector for mv binary
 			{
@@ -560,7 +563,7 @@ public class RewriteAlgebraicSimplificationDynamic extends HopRewriteRule
 		
 		//modify dag if one of the above rules applied
 		if( hnew != null ){ 
-			HopRewriteUtils.replaceChildReference(parent, hi, hnew, pos);
+			HopRewriteUtils.rewireAllParentChildReferences(hi, hnew);
 			HopRewriteUtils.removeAllChildReferences(hi);
 			hi = hnew;
 			LOG.debug("Applied removeUnnecessaryAppendTSMM"

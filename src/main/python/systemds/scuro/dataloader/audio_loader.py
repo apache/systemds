@@ -92,7 +92,7 @@ class AudioLoader(BaseLoader):
             if self.normalize:
                 audio = librosa.util.normalize(audio)
 
-        return audio, self.modality_type.create_metadata(sr, audio)
+        return audio, {**self.modality_type.create_metadata(sr, audio), "file": file}
 
     def extract(self, file: str, index: Optional[Union[str, List[str]]] = None):
         audio, metadata = self._decode_file(file)

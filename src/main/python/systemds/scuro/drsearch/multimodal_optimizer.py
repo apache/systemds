@@ -37,6 +37,12 @@ from systemds.scuro.drsearch.split_aware_evaluator import (
 from systemds.scuro.representations.aggregated_representation import (
     AggregatedRepresentation,
 )
+
+# Alignment graph integration (not enabled yet):
+# from systemds.scuro.drsearch.alignment_graph import AlignmentGraph
+# from systemds.scuro.representations.aligned_representation import (
+#     AlignedRepresentation,
+# )
 from systemds.scuro.drsearch.algebra import (
     AlgebraConfig,
     canonical_id,
@@ -144,8 +150,13 @@ class MultimodalOptimizer:
         resume: bool = False,
         algebra: Optional[AlgebraConfig] = None,
         objectives=None,
+        # Alignment graph integration (not enabled yet): an AlignmentGraph on
+        # which explore_and_execute_possible_alignments() has already run, so
+        # fusion DAGs can be generated once per alignment variant.
+        # alignment_graph: Optional["AlignmentGraph"] = None,
     ):
         self.modalities = modalities
+        # self.alignment_graph = alignment_graph
         self.objectives = (
             [(metric, "max")] if objectives is None else validate_objectives(objectives)
         )
@@ -458,11 +469,40 @@ class MultimodalOptimizer:
         )
         seen_canonical = set()
 
+        # Alignment graph integration (not enabled yet): every fusion DAG would
+        # be generated once per alignment variant. The first variant is the
+        # empty one, which keeps the current, unaligned DAGs.
+        #
+        # alignment_variants = (
+        #     self.alignment_graph.find_representation_subset_alignments(
+        #         [modality_id for modality_id, _ in leaf_infos]
+        #     )
+        #     if self.alignment_graph is not None
+        #     else [[]]
+        # )
+        # for alignment_variant in alignment_variants:
+        #     plan_per_modality = {
+        #         plan.source_representation_id: plan for plan in alignment_variant
+        #     }
+        #     ... the loop below, indented by one level ...
+
         for permuted_leaf_infos in leaf_orders:
             base_builder = RepresentationDAGBuilder()
             leaf_id_map = {}
             for idx, (modality_id, repr_idx) in enumerate(permuted_leaf_infos):
                 nodeid = base_builder.create_leaf_node(modality_id, repr_idx)
+                # Alignment graph integration (not enabled yet): a leaf that
+                # has to be aligned gets an AlignedRepresentation node on top.
+                # The plan's string goes into the parameters because the DAG's
+                # pipeline id only sees plain values.
+                #
+                # plan = plan_per_modality.get(modality_id)
+                # if plan is not None:
+                #     nodeid = base_builder.create_operation_node(
+                #         AlignedRepresentation,
+                #         [nodeid],
+                #         {"matching_sequence": plan, "description": str(plan)},
+                #     )
                 leaf_id_map[idx] = nodeid
 
             indices = list(range(n))

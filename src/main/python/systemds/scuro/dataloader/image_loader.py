@@ -67,10 +67,12 @@ class ImageLoader(BaseLoader):
         if self.chunk_size:
             return super().load()
 
-        self.data = LazyFileSequence(
-            self.get_file_names(self.indices), self._decode_file
-        )
-        self.metadata = self._all_metadata.copy()
+        file_names = self.get_file_names(self.indices)
+        self.data = LazyFileSequence(file_names, self._decode_file)
+        self.metadata = [
+            {**metadata, "file": file}
+            for metadata, file in zip(self._all_metadata, file_names)
+        ]
         return self.data, self.metadata
 
     def _decode_file(self, file: str):
@@ -90,7 +92,10 @@ class ImageLoader(BaseLoader):
             height, width, channels = image.shape
 
         self.metadata.append(
-            self.modality_type.create_metadata(width, height, channels)
+            {
+                **self.modality_type.create_metadata(width, height, channels),
+                "file": file,
+            }
         )
 
         self.data.append(image)

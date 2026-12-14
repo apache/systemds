@@ -264,6 +264,17 @@ class TestChunkedLeafExecution(unittest.TestCase):
         np.testing.assert_array_equal(masks[1], np.array([1.0, 1.0, 0.0]))
         np.testing.assert_array_equal(masks[2], np.array([1.0, 1.0, 1.0]))
 
+    def test_unchunked_ragged_representation_is_not_padded_when_disabled(self):
+        modality = _make_modality(chunk_size=None)
+        transformed = modality.apply_representation(
+            RaggedFrameOperation(), apply_padding=False
+        )
+
+        self.assertEqual(
+            [value.shape for value in transformed.data],
+            [(index % 3 + 1, 4) for index in range(NUM_INSTANCES)],
+        )
+
     def test_chunked_run_sees_every_instance(self):
         """End to end, the search must score the whole dataset.
 

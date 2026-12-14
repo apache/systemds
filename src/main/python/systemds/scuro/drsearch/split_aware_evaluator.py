@@ -147,6 +147,12 @@ class SplitAwareDAGEvaluator:
             transformed = inputs.modality.dimensionality_reduction(operation)
         elif isinstance(operation, AggregatedRepresentation):
             transformed = operation.transform(inputs.modality)
+        # Alignment graph integration (not enabled yet): a matching indexes the
+        # full dataset, but a partition only holds the instances of one CV
+        # split, so the matching has to be restricted to inputs.instance_ids
+        # (and the matched source instances) before it is applied here.
+        # elif isinstance(operation, AlignedRepresentation):
+        #     ...
         elif isinstance(operation, UnimodalRepresentation):
             transformed = inputs.modality.apply_representation(
                 operation, aggregation=aggregation

@@ -1111,6 +1111,10 @@ class MultimodalDeapOptimizer:
         self._assign_fusion_ops(right, ops, path + "R")
 
     def _genome_to_dag(self, genome: DagGenome) -> RepresentationDag:
+        # Alignment graph integration (not enabled yet): the alignment variant
+        # would become part of the genome, and leaves that have to be aligned
+        # would get an AlignedRepresentation node on top, as in
+        # MultimodalOptimizer._generate_fusion_dags.
         builder = RepresentationDAGBuilder()
         leaf_ids = [
             builder.create_leaf_node(mod_id, repr_idx)

@@ -74,9 +74,10 @@ class VideoLoader(BaseLoader):
         load=True,
         fps=None,
         target_size: Optional[Tuple[int, int]] = None,
+        ext=".mp4",
     ):
         super().__init__(
-            source_path, indices, data_type, chunk_size, ModalityType.VIDEO
+            source_path, indices, data_type, chunk_size, ModalityType.VIDEO, ext
         )
         self.load_data_from_file = load
         self.fps = fps
@@ -99,10 +100,12 @@ class VideoLoader(BaseLoader):
         if self.chunk_size:
             return super().load()
 
-        self.data = LazyFileSequence(
-            self.get_file_names(self.indices), self._decode_data
-        )
-        self.metadata = self._all_metadata.copy()
+        file_names = self.get_file_names(self.indices)
+        self.data = LazyFileSequence(file_names, self._decode_data)
+        self.metadata = [
+            {**metadata, "file": file}
+            for metadata, file in zip(self._all_metadata, file_names)
+        ]
         return self.data, self.metadata
 
     def _decode_data(self, file: str):
@@ -191,7 +194,7 @@ class VideoLoader(BaseLoader):
 
     def extract(self, file: str, index: Optional[Union[str, List[str]]] = None):
         data, metadata = self._decode_file(file)
-        self.metadata.append(metadata)
+        self.metadata.append({**metadata, "file": file})
         self.data.append(data)
 
     def get_stats(self, source_path: str):

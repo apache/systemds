@@ -19,15 +19,13 @@
 
 package org.apache.sysds.runtime.instructions.cp;
 
-import org.apache.sysds.api.DMLScript;
 import org.apache.sysds.common.Opcodes;
 import org.apache.sysds.common.Types.ValueType;
 import org.apache.sysds.runtime.compress.CompressedMatrixBlock;
 import org.apache.sysds.runtime.controlprogram.caching.CacheableData;
 import org.apache.sysds.runtime.controlprogram.caching.MatrixObject;
 import org.apache.sysds.runtime.controlprogram.context.ExecutionContext;
-import org.apache.sysds.runtime.lineage.LineageCache;
-import org.apache.sysds.runtime.lineage.LineageCacheConfig.ReuseCacheType;
+import org.apache.sysds.runtime.data.DenseBlockFP64DEDUP;
 import org.apache.sysds.runtime.lineage.LineageItem;
 import org.apache.sysds.runtime.matrix.data.LibCommonsMath;
 import org.apache.sysds.runtime.matrix.data.LibMatrixAgg;
@@ -45,6 +43,7 @@ public class UnaryMatrixCPInstruction extends UnaryCPInstruction {
 		MatrixObject inObj = ec.getMatrixObject(input1);
 		MatrixBlock inBlock = inObj.acquireRead();
 		MatrixBlock retBlock;
+		boolean useInPlace = false;
 
 		if(LibCommonsMath.isSupportedUnaryOperation(getOpcode())) {
 			retBlock = LibCommonsMath.unaryOperations(inBlock, getOpcode());
@@ -52,20 +51,21 @@ public class UnaryMatrixCPInstruction extends UnaryCPInstruction {
 		else {
 			UnaryOperator uOp = (UnaryOperator) _optr;
 
-			boolean inputCachedInLineage = false;
-			if(DMLScript.LINEAGE && !ReuseCacheType.isNone() && ec.getLineage() != null) {
-				LineageItem inputLi = ec.getLineageItem(input1);
-				inputCachedInLineage = inputLi != null && LineageCache.probe(inputLi);
-			}
+			boolean singleRef = inBlock.getRefCount() <= 1 && inObj.getVarRefCount() <= 1
+				&& inObj.isCleanupEnabled() && !ec.getVariables().hasListReference(inObj);
 			boolean supportsInPlace = !(inBlock instanceof CompressedMatrixBlock)
+				&& !(inBlock.getDenseBlock() instanceof DenseBlockFP64DEDUP)
 				&& !LibMatrixAgg.isSupportedUnaryOperator(uOp)
 				&& (!inBlock.isInSparseFormat() || uOp.sparseSafe);
 
-			boolean useInPlace = isInPlace() && supportsInPlace
-				&& !inObj.hasValidLineage() && !inputCachedInLineage;
+			useInPlace = isInPlace() && supportsInPlace
+				&& singleRef && !inObj.hasValidLineage();
 
-			if(useInPlace)
+			if(useInPlace) {
 				retBlock = inBlock.unaryOperationsInPlace(uOp);
+				if(retBlock.isEmptyBlock(false))
+					retBlock.examSparsity();
+			}
 			else {
 				UnaryOperator nonInPlaceOp = uOp.isInplace()
 					? new UnaryOperator(uOp.fn, uOp.getNumThreads(), false)
@@ -77,6 +77,8 @@ public class UnaryMatrixCPInstruction extends UnaryCPInstruction {
 		}
 
 		ec.releaseMatrixInput(input1.getName());
+		if(useInPlace && !input1.getName().equals(output.getName()))
+			inObj.clearData();
 
 		if(getOpcode().equals(Opcodes.DET.toString())) {
 			var scalar = ScalarObjectFactory.createScalarObject(

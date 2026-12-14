@@ -67,7 +67,12 @@ public abstract class UnaryCPInstruction extends ComputationCPInstruction {
 			Types.OpOp1 op_type = Types.OpOp1.valueOfByOpcode(opcode);
 			if( Unary.isMultiThreadedOp(op_type)){
 				UnaryOperator op = new UnaryOperator(func, Integer.parseInt(parts[3]),Boolean.parseBoolean(parts[4]));
-				return new UnaryMatrixCPInstruction(op, in, out, opcode, str);
+				if(in.getDataType() == DataType.SCALAR)
+					return new UnaryScalarCPInstruction(op, in, out, opcode, str);
+				else if(in.getDataType() == DataType.FRAME)
+					return new UnaryFrameCPInstruction(op, in, out, opcode, str);
+				else
+					return new UnaryMatrixCPInstruction(op, in, out, opcode, str);
 			}
 			else
 				return new UnaryScalarCPInstruction(null, in, out, opcode, str);

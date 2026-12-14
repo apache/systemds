@@ -152,13 +152,36 @@ public class LibMatrixBincell {
 	}
 
 
-public static void uncellOpInPlaceDense(MatrixBlock block, UnaryOperator op) {
-	if(block.getDenseBlock() == null)
+	public static void uncellOpInPlaceDense(MatrixBlock block, UnaryOperator op) {
+		if(block.getDenseBlock() == null)
 			block.allocateDenseBlock(false);
 
 		DenseBlock dense = block.getDenseBlock();
-		long nnz = 0;
+		int k = op.getNumThreads();
+		if(k > 1 && block.getLength() > PAR_NUMCELL_THRESHOLD2 && block.getNumRows() > 1) {
+			ExecutorService pool = CommonThreadPool.get(k);
+			try {
+				ArrayList<UncellTask> tasks = new ArrayList<>();
+				ArrayList<Integer> blklens = UtilFunctions.getBalancedBlockSizesDefault(block.getNumRows(), k, false);
+				for(int i = 0, lb = 0; i < blklens.size(); lb += blklens.get(i), i++)
+					tasks.add(new UncellTask(dense, dense, op, lb, lb + blklens.get(i)));
+				List<Future<Long>> taskret = pool.invokeAll(tasks);
 
+				long nnz = 0;
+				for(Future<Long> task : taskret)
+					nnz += task.get();
+				block.setNonZeros(nnz);
+				return;
+			}
+			catch(InterruptedException | ExecutionException ex) {
+				throw new DMLRuntimeException(ex);
+			}
+			finally {
+				pool.shutdown();
+			}
+		}
+
+		long nnz = 0;
 		for(int bi = 0; bi < dense.numBlocks(); bi++) {
 			double[] values = dense.valuesAt(bi);
 			int len = dense.size(bi);
@@ -175,7 +198,7 @@ public static void uncellOpInPlaceDense(MatrixBlock block, UnaryOperator op) {
 	}
 
 	public static void uncellOpInPlaceSparse(MatrixBlock block, UnaryOperator op) {
-	if(!op.sparseSafe)
+		if(!op.sparseSafe)
 			throw new DMLRuntimeException(
 				"Unary operation is not sparse-safe: " + op.fn);
 
@@ -199,23 +222,39 @@ public static void uncellOpInPlaceDense(MatrixBlock block, UnaryOperator op) {
 			if(sparse.isEmpty(r))
 				continue;
 
-			int pos = sparse.pos(r);
-			int size = sparse.size(r);
-			int[] indexes = sparse.indexes(r);
-			double[] values = sparse.values(r);
-
-			SparseRowVector row = new SparseRowVector(size);
-
-			for(int j = pos; j < pos + size; j++) {
-				double value = op.fn.execute(values[j]);
-
-				if(value != 0) {
-					row.append(indexes[j], value);
-					nnz++;
+			SparseRow sr = sparse.get(r);
+			if(sr instanceof SparseRowVector) {
+				SparseRowVector srv = (SparseRowVector) sr;
+				int size = srv.size();
+				int[] indexes = srv.indexes();
+				double[] values = srv.values();
+				int newSize = 0;
+				for(int j = 0; j < size; j++) {
+					double value = op.fn.execute(values[j]);
+					if(value != 0) {
+						indexes[newSize] = indexes[j];
+						values[newSize] = value;
+						newSize++;
+					}
 				}
+				srv.setSize(newSize);
+				nnz += newSize;
 			}
-
-			sparse.set(r, row, false);
+			else {
+				int pos = sparse.pos(r);
+				int size = sparse.size(r);
+				int[] indexes = sparse.indexes(r);
+				double[] values = sparse.values(r);
+				SparseRowVector row = new SparseRowVector(size);
+				for(int j = pos; j < pos + size; j++) {
+					double value = op.fn.execute(values[j]);
+					if(value != 0) {
+						row.append(indexes[j], value);
+						nnz++;
+					}
+				}
+				sparse.set(r, row, false);
+			}
 		}
 
 		block.setNonZeros(nnz);

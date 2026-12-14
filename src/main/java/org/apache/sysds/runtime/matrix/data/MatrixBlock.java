@@ -38,6 +38,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -160,6 +161,21 @@ public class MatrixBlock extends MatrixValue implements CacheBlock<MatrixBlock>,
 	
 	//sparse-block-specific attributes (allocation only)
 	protected int estimatedNNzsPerRow = -1;
+
+	//physical reference count across CacheableData and LineageCache holders
+	private final transient AtomicInteger _refCount = new AtomicInteger(0);
+
+	public int incRef() {
+		return _refCount.incrementAndGet();
+	}
+
+	public int decRef() {
+		return _refCount.updateAndGet(v -> v > 0 ? v - 1 : 0);
+	}
+
+	public int getRefCount() {
+		return _refCount.get();
+	}
 	
 	////////
 	// Matrix Constructors
@@ -3034,6 +3050,9 @@ public class MatrixBlock extends MatrixValue implements CacheBlock<MatrixBlock>,
 		if(LibMatrixAgg.isSupportedUnaryOperator(op))
 			throw new DMLRuntimeException(
 				"In-place cumulative unary operation is not supported: " + op.fn);
+		if(denseBlock instanceof DenseBlockFP64DEDUP)
+			throw new DMLRuntimeException(
+				"In-place unary operation is not supported for deduplicated dense blocks.");
 
 		if(isInSparseFormat()) {
 			if(!op.sparseSafe)

@@ -24,6 +24,7 @@ import java.io.IOException;
 import java.lang.ref.SoftReference;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.LongStream;
 
@@ -171,6 +172,31 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 	
 	/** Container object that holds the actual data. */
 	protected T _data = null;
+
+	/** Number of live variable-map bindings referencing this object. */
+	private final AtomicInteger _varRefCount = new AtomicInteger(0);
+
+	public int incVarRef() {
+		return _varRefCount.incrementAndGet();
+	}
+
+	public int decVarRef() {
+		return _varRefCount.updateAndGet(v -> v > 0 ? v - 1 : 0);
+	}
+
+	public int getVarRefCount() {
+		return _varRefCount.get();
+	}
+
+	protected synchronized void setData(T newData) {
+		if(_data == newData)
+			return;
+		if(_data instanceof MatrixBlock)
+			((MatrixBlock) _data).decRef();
+		_data = newData;
+		if(_data instanceof MatrixBlock)
+			((MatrixBlock) _data).incRef();
+	}
 
 	/**
 	 * Object that holds the metadata associated with the matrix, which
@@ -621,7 +647,7 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 		if( _data==null && ( isEmpty(true) || hasValidLineage() )) {
 			try {
 				if( hasValidLineage() ) {
-					_data = reconstructByLineage(getCacheLineage());
+					setData(reconstructByLineage(getCacheLineage()));
 					_requiresLocalWrite = false;
 					if( DMLScript.STATISTICS )
 						CacheStatistics.incrementLinHits();
@@ -629,7 +655,7 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 				else if( isFederatedExcept(FType.BROADCAST)
 					|| (isFederated(FType.BROADCAST) && !HDFSTool.existsFileOnHDFS(_hdfsFileName)
 						&& getRDDHandle() == null) ) {
-					_data = readBlobFromFederated(_fedMapping);
+					setData(readBlobFromFederated(_fedMapping));
 
 					//mark for initial local write despite read operation
 					_requiresLocalWrite = false;
@@ -637,7 +663,7 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 				else if( hasStreamHandle() ) {
 					OOCStream<IndexedMatrixValue> stream = getStreamHandle();
 					stream.start();
-					_data = readBlobFromStream(stream);
+					setData(readBlobFromStream(stream));
 				}
 				else if( getRDDHandle()==null || getRDDHandle().allowsShortCircuitRead() ) {
 					if( DMLScript.STATISTICS )
@@ -648,7 +674,7 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 						throw new DMLRuntimeException("Cannot read matrix for empty filename.");
 					
 					//read cacheable data from hdfs
-					_data = readBlobFromHDFS( _hdfsFileName );
+					setData(readBlobFromHDFS( _hdfsFileName ));
 					
 					//mark for initial local write despite read operation
 					_requiresLocalWrite = false;
@@ -656,7 +682,7 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 				else {
 					//read matrix from rdd (incl execute pending rdd operations)
 					MutableBoolean writeStatus = new MutableBoolean();
-					_data = readBlobFromRDD( getRDDHandle(), writeStatus );
+					setData(readBlobFromRDD( getRDDHandle(), writeStatus ));
 					
 					//mark for initial local write (prevent repeated execution of rdd operations)
 					_requiresLocalWrite = !writeStatus.booleanValue();
@@ -731,7 +757,8 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 		//set references to new data
 		if (newData == null)
 			throw new DMLRuntimeException("acquireModify with empty cache block.");
-		return _data = newData;
+		setData(newData);
+		return _data;
 	}
 	
 	/**
@@ -807,7 +834,7 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 			
 			//create cache
 			createCache();
-			_data = null;
+			setData(null);
 		}
 	}
 	
@@ -841,7 +868,7 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 			freeEvictedBlob();
 
 		// clear the in-memory data
-		_data = null;
+		setData(null);
 		clearCache();
 		setCacheLineage(null);
 		
@@ -971,11 +998,11 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 					//note: for large rdd outputs, we compile dedicated writespinstructions (no need to handle this here) 
 					try {
 						if( getRDDHandle()==null || getRDDHandle().allowsShortCircuitRead() )
-							_data = readBlobFromHDFS( _hdfsFileName );
+							setData(readBlobFromHDFS( _hdfsFileName ));
 						else if( getRDDHandle() != null )
-							_data = readBlobFromRDD( getRDDHandle(), new MutableBoolean() );
+							setData(readBlobFromRDD( getRDDHandle(), new MutableBoolean() ));
 						else if(!federatedWrite)
-							_data = readBlobFromFederated( getFedMapping() );
+							setData(readBlobFromFederated( getFedMapping() ));
 						setDirty(false);
 						refreshMetaData(); //e.g., after unknown csv read
 					}
@@ -1088,7 +1115,7 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 			throw new DMLRuntimeException(cacheFilePathAndName + " : Cannot restore on top of existing in-memory data.");
 
 		try {
-			_data = readBlobFromCache(cacheFilePathAndName);
+			setData(readBlobFromCache(cacheFilePathAndName));
 		}
 		catch (IOException e) {
 			throw new DMLRuntimeException(cacheFilePathAndName + " : Restore failed.", e);	
@@ -1433,7 +1460,7 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 	 */
 	protected void getCache() {
 		if( _cache != null ) {
-			_data = _cache.get();
+			setData(_cache.get());
 		}
 	}
 	

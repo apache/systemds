@@ -1,0 +1,44 @@
+#-------------------------------------------------------------
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+#-------------------------------------------------------------
+
+# Case 1: Named variable dead after unary op -> eligible for in-place
+A = matrix(1.7, 10, 10);
+while(FALSE){}
+B = round(A);
+
+# Case 2: Aliased variable (C = D via cpvar); D is dead after round(D)
+# but C is still live -> varRefCount == 2 must prevent mutating C
+D = matrix(2.6, 10, 10);
+C = D;
+while(FALSE){}
+E = round(D);
+while(FALSE){}
+
+# Case 3: ListObject aliasing (L = list(F)); F is dead after round(F)
+# but L[1] is still live -> hasListReference must prevent mutating L[1]
+F = matrix(3.6, 10, 10);
+L = list(F);
+while(FALSE){}
+G = round(F);
+while(FALSE){}
+
+Out = B + C + E + G + as.matrix(L[1]);
+write(Out, $Out);

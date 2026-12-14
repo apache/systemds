@@ -138,8 +138,6 @@ public class Unary extends Lop
 			|| op==OpOp1.FLOOR
 			|| op==OpOp1.CEIL
 			|| op==OpOp1.SIGMOID
-			|| op==OpOp1.POW2
-			|| op==OpOp1.MULT2
 			|| op==OpOp1.SQRT
 			|| op==OpOp1.SIN
 			|| op==OpOp1.COS

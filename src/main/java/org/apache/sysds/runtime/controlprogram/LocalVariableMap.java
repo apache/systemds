@@ -59,6 +59,9 @@ public class LocalVariableMap implements Cloneable
 	
 	public LocalVariableMap(LocalVariableMap vars) {
 		localMap = new ConcurrentHashMap<>(vars.localMap);
+		for(Data d : localMap.values())
+			if(d instanceof CacheableData)
+				((CacheableData<?>) d).incVarRef();
 		localID = _seq.getNextID();
 	}
 	
@@ -92,11 +95,18 @@ public class LocalVariableMap implements Cloneable
 	 * @param val the data value object (such as envelope)
 	 */
 	public void put(String name, Data val) {
-		localMap.put( name, val );
+		Data old = localMap.put(name, val);
+		if(old != val) {
+			if(val instanceof CacheableData)
+				((CacheableData<?>) val).incVarRef();
+			if(old instanceof CacheableData)
+				((CacheableData<?>) old).decVarRef();
+		}
 	}
 	
 	public void putAll(Map<String, Data> vals) {
-		localMap.putAll(vals);
+		for(Entry<String, Data> e : vals.entrySet())
+			put(e.getKey(), e.getValue());
 	}
 
 	public void putAll(LocalVariableMap vars) {
@@ -104,27 +114,48 @@ public class LocalVariableMap implements Cloneable
 	}
 
 	public Data remove( String name ) {
-		return localMap.remove( name );
+		Data old = localMap.remove(name);
+		if(old instanceof CacheableData)
+			((CacheableData<?>) old).decVarRef();
+		return old;
 	}
 
 	public void removeAll() {
+		for(Data d : localMap.values())
+			if(d instanceof CacheableData)
+				((CacheableData<?>) d).decVarRef();
 		localMap.clear();
 	}
 	
 	public void removeAllIn(Set<String> excludeList) {
-		localMap.entrySet().removeIf(
-			e -> excludeList.contains(e.getKey()));
+		localMap.entrySet().removeIf(e -> {
+			boolean rem = excludeList.contains(e.getKey());
+			if(rem && e.getValue() instanceof CacheableData)
+				((CacheableData<?>) e.getValue()).decVarRef();
+			return rem;
+		});
 	}
 	
 	public void removeAllNotIn(Set<String> excludeList) {
-		localMap.entrySet().removeIf(
-			e -> !excludeList.contains(e.getKey()));
+		localMap.entrySet().removeIf(e -> {
+			boolean rem = !excludeList.contains(e.getKey());
+			if(rem && e.getValue() instanceof CacheableData)
+				((CacheableData<?>) e.getValue()).decVarRef();
+			return rem;
+		});
 	}
 
 	public boolean hasReferences( Data d ) {
 		//perf: avoid java streams here for reduced overhead in rmvar
 		for( Data o : localMap.values() )
 			if( o instanceof ListObject ? ((ListObject)o).contains(d) : o == d )
+				return true;
+		return false;
+	}
+
+	public boolean hasListReference( Data d ) {
+		for( Data o : localMap.values() )
+			if( o instanceof ListObject && ((ListObject) o).contains(d) )
 				return true;
 		return false;
 	}

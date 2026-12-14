@@ -213,9 +213,11 @@ public class FunctionCallCPInstruction extends CPInstruction {
 			fpb.execute(fn_ec);
 		}
 		catch (DMLScriptException e) {
+			fn_ec.getVariables().removeAll();
 			throw e;
 		}
 		catch (Exception e){
+			fn_ec.getVariables().removeAll();
 			String fname = DMLProgram.constructFunctionKey(_namespace, _functionName);
 			throw new DMLRuntimeException("error executing function " + fname, e);
 		}
@@ -311,6 +313,7 @@ public class FunctionCallCPInstruction extends CPInstruction {
 				VariableCPInstruction.processRmvarInstruction(fn_ec, retVarName);
 			}
 		}
+		retVars.removeAll();
 	}
 
 	@Override

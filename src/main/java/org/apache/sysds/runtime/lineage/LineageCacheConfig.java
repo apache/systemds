@@ -277,8 +277,10 @@ public class LineageCacheConfig
 			|| (inst.getOpcode().startsWith(Opcodes.SPOOF.toString()))
 			|| (inst instanceof DataGenCPInstruction) && ((DataGenCPInstruction) inst).isMatrixCall());
 		boolean rightSPOp = isReusableRDDType(inst);
-		boolean updateInplace = inst.isInPlace() || ((inst instanceof MatrixIndexingCPInstruction)
-			&& ec.getMatrixObject(((ComputationCPInstruction)inst).input1).getUpdateType().isInPlace());
+		boolean updateInplace = (inst instanceof MatrixIndexingCPInstruction)
+			&& ec.getMatrixObject(((ComputationCPInstruction)inst).input1).getUpdateType().isInPlace();
+		updateInplace = updateInplace || ((inst instanceof BinaryMatrixMatrixCPInstruction)
+			&& ((BinaryMatrixMatrixCPInstruction) inst).isInPlace());
 		boolean federatedOutput = false;
 		return insttype && (rightCPOp || rightSPOp) && !updateInplace && !federatedOutput;
 	}

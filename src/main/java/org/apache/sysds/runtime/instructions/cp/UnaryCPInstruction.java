@@ -47,7 +47,6 @@ public abstract class UnaryCPInstruction extends ComputationCPInstruction {
 	protected UnaryCPInstruction(CPType type, Operator op, CPOperand in1, CPOperand in2, CPOperand in3, CPOperand out, String opcode,
 			String instr) {
 		super(type, op, in1, in2, in3, out, opcode, instr);
-		this.inplace = (op instanceof UnaryOperator) && ((UnaryOperator) op).isInplace();
 	}
 	
 	public static UnaryCPInstruction parseInstruction ( String str ) {

@@ -174,6 +174,7 @@ public class UnaryOp extends MultiThreadedHop
 						}
 						else {// default unary
 							final boolean inplace = OptimizerUtils.ALLOW_UNARY_UPDATE_IN_PLACE &&
+								et == ExecType.CP &&
 								input.getParent().size() == 1 &&
 								(!(input instanceof DataOp) || !((DataOp) input).isRead() || _allowInPlaceInput);
 

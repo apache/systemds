@@ -42,43 +42,45 @@ public class UnaryMatrixCPInstruction extends UnaryCPInstruction {
 	public void processInstruction(ExecutionContext ec) {
 		MatrixObject inObj = ec.getMatrixObject(input1);
 		MatrixBlock inBlock = inObj.acquireRead();
-		MatrixBlock retBlock;
-		boolean useInPlace = false;
+		MatrixBlock retBlock = null;
+		boolean inPlaceLocked = false;
+		boolean detachInput = !input1.getName().equals(output.getName());
 
-		if(LibCommonsMath.isSupportedUnaryOperation(getOpcode())) {
-			retBlock = LibCommonsMath.unaryOperations(inBlock, getOpcode());
-		}
-		else {
-			UnaryOperator uOp = (UnaryOperator) _optr;
-
-			boolean singleRef = inBlock.getRefCount() <= 1 && inObj.getVarRefCount() <= 1
-				&& inObj.isCleanupEnabled() && !ec.getVariables().hasListReference(inObj);
-			boolean supportsInPlace = !(inBlock instanceof CompressedMatrixBlock)
-				&& !(inBlock.getDenseBlock() instanceof DenseBlockFP64DEDUP)
-				&& !LibMatrixAgg.isSupportedUnaryOperator(uOp)
-				&& (!inBlock.isInSparseFormat() || uOp.sparseSafe);
-
-			useInPlace = isInPlace() && supportsInPlace
-				&& singleRef && !inObj.hasValidLineage();
-
-			if(useInPlace) {
-				retBlock = inBlock.unaryOperationsInPlace(uOp);
-				if(retBlock.isEmptyBlock(false))
-					retBlock.examSparsity();
+		try {
+			if(LibCommonsMath.isSupportedUnaryOperation(getOpcode())) {
+				retBlock = LibCommonsMath.unaryOperations(inBlock, getOpcode());
 			}
 			else {
-				UnaryOperator nonInPlaceOp = uOp.isInplace()
-					? new UnaryOperator(uOp.fn, uOp.getNumThreads(), false)
-					: uOp;
-				retBlock = inBlock.unaryOperations(nonInPlaceOp, new MatrixBlock());
-				if(checkGuardedRepresentationChange(inBlock, retBlock))
-					retBlock.examSparsity();
+				UnaryOperator uOp = (UnaryOperator) _optr;
+
+				boolean supportsInPlace = !(inBlock instanceof CompressedMatrixBlock)
+					&& !(inBlock.getDenseBlock() instanceof DenseBlockFP64DEDUP)
+					&& !LibMatrixAgg.isSupportedUnaryOperator(uOp)
+					&& (!inBlock.isInSparseFormat() || uOp.sparseSafe);
+
+				if(uOp.isInplace() && supportsInPlace && !inObj.hasValidLineage()
+					&& !ec.getVariables().hasOtherReference(input1.getName(), inObj)
+					&& inObj.tryUpgradeReadToInPlace())
+				{
+					inPlaceLocked = true;
+					retBlock = inBlock.unaryOperations(uOp, new MatrixBlock());
+				}
+				else {
+					UnaryOperator nonInPlaceOp = uOp.isInplace()
+						? new UnaryOperator(uOp.fn, uOp.getNumThreads(), false)
+						: uOp;
+					retBlock = inBlock.unaryOperations(nonInPlaceOp, new MatrixBlock());
+					if(checkGuardedRepresentationChange(inBlock, retBlock))
+						retBlock.examSparsity();
+				}
 			}
 		}
-
-		ec.releaseMatrixInput(input1.getName());
-		if(useInPlace && !input1.getName().equals(output.getName()))
-			inObj.clearData();
+		finally {
+			if(inPlaceLocked)
+				inObj.releaseInPlace(detachInput && retBlock != null);
+			else
+				ec.releaseMatrixInput(input1.getName());
+		}
 
 		if(getOpcode().equals(Opcodes.DET.toString())) {
 			var scalar = ScalarObjectFactory.createScalarObject(

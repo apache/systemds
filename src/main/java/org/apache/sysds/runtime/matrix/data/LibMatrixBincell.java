@@ -33,11 +33,13 @@ import org.apache.commons.logging.LogFactory;
 import org.apache.sysds.hops.OptimizerUtils;
 import org.apache.sysds.runtime.DMLRuntimeException;
 import org.apache.sysds.runtime.data.DenseBlock;
+import org.apache.sysds.runtime.data.DenseBlockFP64DEDUP;
 import org.apache.sysds.runtime.data.SparseBlock;
 import org.apache.sysds.runtime.data.SparseBlockCSR;
 import org.apache.sysds.runtime.data.SparseBlockFactory;
 import org.apache.sysds.runtime.data.SparseBlockMCSR;
 import org.apache.sysds.runtime.data.SparseRow;
+import org.apache.sysds.runtime.data.SparseRowScalar;
 import org.apache.sysds.runtime.data.SparseRowVector;
 import org.apache.sysds.runtime.functionobjects.And;
 import org.apache.sysds.runtime.functionobjects.Builtin;
@@ -103,13 +105,18 @@ public class LibMatrixBincell {
 	///////////////////////////////////
 	
 	public static MatrixBlock uncellOp(MatrixBlock m1, MatrixBlock ret, UnaryOperator op) {
-		
-		if(!m1.sparse && !m1.isEmptyBlock(false) 
-			&& op.getNumThreads() > 1 && m1.getLength() > PAR_NUMCELL_THRESHOLD2  ) {
+		if(op.isInplace() && m1.isInSparseFormat() && op.sparseSafe) {
+			uncellOpInPlaceSparse(m1, op);
+			return m1;
+		}
+
+		if(!m1.sparse && !m1.isEmptyBlock(false)
+			&& op.getNumThreads() > 1 && m1.getLength() > PAR_NUMCELL_THRESHOLD2
+			&& m1.getNumRows() > 1) {
 			//note: we apply multi-threading in a best-effort manner here
 			//only for expensive operators such as exp, log, sigmoid, because
 			//otherwise allocation, read and write anyway dominates
-			if (!op.isInplace() || m1.isEmpty())
+			if (!op.isInplace() || m1.isEmpty() || m1.getDenseBlock() instanceof DenseBlockFP64DEDUP)
 				ret.allocateDenseBlock(false);
 			else
 				ret = m1;
@@ -137,7 +144,8 @@ public class LibMatrixBincell {
 			}
 		}
 		else {
-			if (op.isInplace() && !m1.isInSparseFormat() )
+			if (op.isInplace() && !m1.isInSparseFormat()
+				&& !(m1.getDenseBlock() instanceof DenseBlockFP64DEDUP))
 				ret = m1;
 			
 			//default execute unary operations
@@ -151,53 +159,7 @@ public class LibMatrixBincell {
 		return ret;
 	}
 
-
-	public static void uncellOpInPlaceDense(MatrixBlock block, UnaryOperator op) {
-		if(block.getDenseBlock() == null)
-			block.allocateDenseBlock(false);
-
-		DenseBlock dense = block.getDenseBlock();
-		int k = op.getNumThreads();
-		if(k > 1 && block.getLength() > PAR_NUMCELL_THRESHOLD2 && block.getNumRows() > 1) {
-			ExecutorService pool = CommonThreadPool.get(k);
-			try {
-				ArrayList<UncellTask> tasks = new ArrayList<>();
-				ArrayList<Integer> blklens = UtilFunctions.getBalancedBlockSizesDefault(block.getNumRows(), k, false);
-				for(int i = 0, lb = 0; i < blklens.size(); lb += blklens.get(i), i++)
-					tasks.add(new UncellTask(dense, dense, op, lb, lb + blklens.get(i)));
-				List<Future<Long>> taskret = pool.invokeAll(tasks);
-
-				long nnz = 0;
-				for(Future<Long> task : taskret)
-					nnz += task.get();
-				block.setNonZeros(nnz);
-				return;
-			}
-			catch(InterruptedException | ExecutionException ex) {
-				throw new DMLRuntimeException(ex);
-			}
-			finally {
-				pool.shutdown();
-			}
-		}
-
-		long nnz = 0;
-		for(int bi = 0; bi < dense.numBlocks(); bi++) {
-			double[] values = dense.valuesAt(bi);
-			int len = dense.size(bi);
-
-			for(int i = 0; i < len; i++) {
-				double value = op.fn.execute(values[i]);
-				values[i] = value;
-				if(value != 0)
-					nnz++;
-			}
-		}
-
-		block.setNonZeros(nnz);
-	}
-
-	public static void uncellOpInPlaceSparse(MatrixBlock block, UnaryOperator op) {
+	private static void uncellOpInPlaceSparse(MatrixBlock block, UnaryOperator op) {
 		if(!op.sparseSafe)
 			throw new DMLRuntimeException(
 				"Unary operation is not sparse-safe: " + op.fn);
@@ -239,6 +201,13 @@ public class LibMatrixBincell {
 				}
 				srv.setSize(newSize);
 				nnz += newSize;
+			}
+			else if(sr instanceof SparseRowScalar) {
+				SparseRowScalar srs = (SparseRowScalar) sr;
+				double value = op.fn.execute(srs.getValue());
+				srs.set(srs.getIndex(), value);
+				if(value != 0)
+					nnz++;
 			}
 			else {
 				int pos = sparse.pos(r);

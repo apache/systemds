@@ -30,6 +30,7 @@ import org.apache.sysds.runtime.matrix.operators.Operator;
 
 public class BinaryMatrixMatrixCPInstruction extends BinaryCPInstruction {
 
+	private final boolean inplace;
 
 	protected BinaryMatrixMatrixCPInstruction(Operator op, CPOperand in1, CPOperand in2, CPOperand out, String opcode,
 		String istr) {
@@ -38,18 +39,22 @@ public class BinaryMatrixMatrixCPInstruction extends BinaryCPInstruction {
 			final String[] parts = InstructionUtils.getInstructionParts(istr);
 			if(parts.length == 5) {
 				((BinaryOperator) op).setNumThreads(Integer.parseInt(parts[parts.length - 1]));
-				this.inplace = false;
+				inplace = false;
 			}
 			else {
 				((BinaryOperator) op).setNumThreads(Integer.parseInt(parts[parts.length - 2]));
 				if(parts[parts.length - 1].equals("InPlace"))
-					this.inplace = true;
+					inplace = true;
 				else
-					this.inplace = false;
+					inplace = false;
 			}
 		}
 		else
-			this.inplace = false;
+			inplace = false;
+	}
+
+	public boolean isInPlace() {
+		return inplace;
 	}
 
 	@Override

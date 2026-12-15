@@ -1103,7 +1103,9 @@ public class LineageCache
 		// Place the entry in the weighted queue.
 		LineageCacheEviction.addEntry(newItem);
 		
-		_cache.put(key, newItem);
+		LineageCacheEntry prev = _cache.put(key, newItem);
+		if(prev != null && prev != newItem)
+			prev.clearMBRef();
 	}
 	
 	private static LineageCacheEntry getIntern(LineageItem key) {
@@ -1177,6 +1179,7 @@ public class LineageCache
 		if (!_cache.containsKey(item))
 			return;
 		LineageCacheEntry centry = _cache.get(item);
+		centry.clearMBRef();
 		centry.removeAndNotify();
 		_cache.remove(item);
 	}

@@ -40,9 +40,9 @@ import java.util.stream.IntStream;
  */
 public class EstimatorRowWise extends SparsityEstimator {
 	@Override
-	public SparsityInformation estim(MMNode root) {
-		SparsityInformation outSpInfo = root.getSparsityInformation();
-		if(!(outSpInfo instanceof RowwiseSparsity)) {
+	public RowwiseSparsity estim(MMNode root) {
+		RowwiseSparsity outSpInfo = getCachedSparsityInformation(root);
+		if(outSpInfo == null) {
 			outSpInfo = estimIntern(root);
 		}
 		return outSpInfo;
@@ -74,21 +74,14 @@ public class EstimatorRowWise extends SparsityEstimator {
 	}
 
 	@Override
-	public MMNode getInputMMNode(MatrixBlock mb) {
-		MMNode node = new MMNode(mb);
-		getCachedSparsityInformation(node);
-		return node;
-	}
-
-	private RowwiseSparsity getCachedSparsityInformation(MMNode node) {
+	protected RowwiseSparsity getCachedSparsityInformation(MMNode node) {
 		if(node == null)
 			return null;
-		// ensure sparity information is properly cached and reused
-		if(node.isLeaf() && node.getSparsityInformation() == null && node.getData() != null)
-			node.setSparsityInformation(new RowwiseSparsity(node.getData()));
-		else if(!node.isLeaf())
-			estim(node); // recursively obtain sparity information
-		return (RowwiseSparsity)node.getSparsityInformation();
+		// reuse cached sparsity information
+		if(node.getSparsityInformation() instanceof RowwiseSparsity rsSp)
+			return rsSp;
+		else
+			return null;
 	}
 
 	private RowwiseSparsity estimIntern(MMNode node) {
@@ -96,7 +89,11 @@ public class EstimatorRowWise extends SparsityEstimator {
 	}
 
 	private RowwiseSparsity estimIntern(MMNode node, RowwiseSparsity rsRightNeighbor, OpCode opRightNeighbor) {
-		RowwiseSparsity rsOut;
+		if(node == null)
+			return null;
+		RowwiseSparsity rsOut = getCachedSparsityInformation(node);
+		if(rsOut != null)
+			return rsOut;
 		if(node.isLeaf()) {
 			if(node.getData() != null) {
 				MatrixBlock mb = node.getData();
@@ -202,6 +199,7 @@ public class EstimatorRowWise extends SparsityEstimator {
 					" is not supported yet.");
 			}
 		}
+		// ensure sparsity estimate is cached
 		node.setSparsityInformation(rsOut);
 		return rsOut;
 	}

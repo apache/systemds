@@ -30,9 +30,9 @@ import org.apache.sysds.runtime.matrix.data.MatrixBlock;
 public class EstimatorBasicAvg extends SparsityEstimator
 {
 	@Override
-	public SparsityInformation estim(MMNode root) {
-		SparsityInformation outSparsity = root.getSparsityInformation();
-		if(!(outSparsity instanceof ScalarSparsity)) {
+	public ScalarSparsity estim(MMNode root) {
+		ScalarSparsity outSparsity = getCachedSparsityInformation(root);
+		if(outSparsity == null) {
 			outSparsity = estimIntern(root);
 		}
 		return outSparsity;
@@ -53,21 +53,15 @@ public class EstimatorBasicAvg extends SparsityEstimator
 		return estimIntern(m, null, op).getAvgSparsity();
 	}
 
-	private ScalarSparsity getCachedSparsityInformation(MMNode node) {
+	@Override
+	protected ScalarSparsity getCachedSparsityInformation(MMNode node) {
 		if(node == null)
 			return null;
-		// ensure sparsity information is properly cached and reused
-		if(node.isLeaf() && node.getSparsityInformation() == null) {
-			if(node.getData() != null)
-				node.setSparsityInformation(new ScalarSparsity(node.getData()));
-			else if(node.getDataCharacteristics() != null && node.getDataCharacteristics().getSparsity() != -1)
-				node.setSparsityInformation(new ScalarSparsity((int)node.getDataCharacteristics().getRows(),
-					(int)node.getDataCharacteristics().getCols(), node.getDataCharacteristics().getSparsity()));
-		}
-		else if(!node.isLeaf()) {
-			estim(node); // recursively obtain sparsity information
-		}
-		return (ScalarSparsity)node.getSparsityInformation();
+		// reuse cached sparsity information
+		if(node.getSparsityInformation() instanceof ScalarSparsity scSp)
+			return scSp;
+		else
+			return null;
 	}
 
 	protected void obtainSparsityInformation(MMNode node) {
@@ -83,20 +77,23 @@ public class EstimatorBasicAvg extends SparsityEstimator
 		}
 	}
 
-	@Override
-	public MMNode getInputMMNode(MatrixBlock mb) {
-		MMNode node = new MMNode(mb);
-		obtainSparsityInformation(node);
-		return node;
-	}
-
 	private ScalarSparsity estimIntern(MMNode node) {
-		ScalarSparsity leftSparsity = getCachedSparsityInformation(node.getLeft());
-		ScalarSparsity rightSparsity = getCachedSparsityInformation(node.getRight());
+		ScalarSparsity spOut = null;
+		if(node.isLeaf()) {
+			if(node.getData() != null)
+				spOut = new ScalarSparsity(node.getData());
+			else if(node.getDataCharacteristics() != null && node.getDataCharacteristics().getSparsity() != -1)
+				spOut = new ScalarSparsity((int)node.getDataCharacteristics().getRows(),
+					(int)node.getDataCharacteristics().getCols(), node.getDataCharacteristics().getSparsity());
+		}
+		else {
+			ScalarSparsity leftSparsity = estim(node.getLeft());
+			ScalarSparsity rightSparsity = estim(node.getRight());
 
-		ScalarSparsity ssOut = estimIntern(leftSparsity, rightSparsity, node.getOp());
-		node.setSparsityInformation(ssOut);
-		return ssOut;
+			spOut = estimIntern(leftSparsity, rightSparsity, node.getOp());
+		}
+		node.setSparsityInformation(spOut);
+		return spOut;
 	}
 
 	private ScalarSparsity estimIntern(MatrixBlock mb1, MatrixBlock mb2, OpCode op) {

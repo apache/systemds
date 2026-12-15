@@ -98,8 +98,7 @@ m_raJoin = function (Matrix[Double] A, Integer colA, Matrix[Double] B,
       # Compute the element-wise subtraction and store in result
       # TODO performance - try avoid iterating over rows
       # create a mask to apply the outBucket value as an index of following matrix
-      seqMatrix = matrix(1, rows=nrow(outBucket), cols=1) %*% t(seq(1, nrow(cumHistMul)))
-      mask = outer(outBucket, seqMatrix, "==")
+      mask = outer(outBucket, t(seq(1, nrow(cumHistMul))), "==")
 
       updatedoffset = offset - (mask %*% (cumHistMul - histMul)) - 1
       leftOutIdx = mask %*% (cumLeftHist - leftHist) + (floor(updatedoffset / mask %*% rightHist)) + 1

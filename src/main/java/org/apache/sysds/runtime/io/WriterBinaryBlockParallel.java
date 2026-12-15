@@ -72,7 +72,10 @@ public class WriterBinaryBlockParallel extends WriterBinaryBlock
 		final ExecutorService pool = CommonThreadPool.get(numThreads);
 		try {
 			ArrayList<WriteFileTask> tasks = new ArrayList<>();
-			int blklen = (int)Math.ceil((double)rlen / blen / numThreads) * blen;
+			ZOrderLayout layout = ZOrderLayout.of(rlen, clen, blen, src.getNonZeros());
+			long partBlocks = (long) Math.ceil((double) rlen / blen / numThreads);
+			long aligned = layout == null ? 1 : Math.min(layout.span(), Long.highestOneBit(partBlocks));
+			int blklen = (int) Math.min(rlen, (partBlocks + aligned - 1) / aligned * aligned * blen);
 			for(int i=0; i<numThreads & i*blklen<rlen; i++) {
 				Path newPath = new Path(path, IOUtilFunctions.getPartFileName(i));
 				tasks.add(new WriteFileTask(newPath, job,  src, i*blklen, Math.min((i+1)*blklen, rlen), blen));

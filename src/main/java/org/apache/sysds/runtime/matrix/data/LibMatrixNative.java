@@ -38,6 +38,9 @@ import org.apache.sysds.utils.stats.NativeStatistics;
 public class LibMatrixNative
 {
 	private static final Log LOG = LogFactory.getLog(LibMatrixNative.class.getName());
+
+	private static final long MIN_OOC_MULTIPLY_ADDS = 64L * 1024;
+	private static final long MIN_OOC_MATMULT_OPS = 8L * 1024 * 1024;
 	
 	// ThreadLocal reuse of direct buffers for inputs/outputs (extended on demand).
 	//   note: since we anyway have to convert from double to float, we use
@@ -47,7 +50,7 @@ public class LibMatrixNative
 	private static ThreadLocal<FloatBuffer> biasBuff = new ThreadLocal<>();
 	private static ThreadLocal<FloatBuffer> filterBuff = new ThreadLocal<>();
 	private static ThreadLocal<FloatBuffer> outBuff = new ThreadLocal<>();
-	
+
 	// We could encapsulate heuristics in this function
 	// For now, we only consider matrix-vector operation to be memory bound
 	public static boolean isMatMultMemoryBound(int m1Rlen, int m1Clen, int m2Clen) {
@@ -75,12 +78,18 @@ public class LibMatrixNative
 			// check inputs / outputs
 			if (m1.isEmptyBlock(false) || m2.isEmptyBlock(false))
 				return LibMatrixMult.emptyMatrixMult(m1,m2, ret);
+
+			if( DMLScript.USE_OOC ) {
+				if( !nativeOOCMatMult(m1.rlen, m1.clen, m2.clen) )
+					return LibMatrixMult.matrixMultNonNative(m1, m2, ret, k);
+				k = 1;
+			}
 			
 			boolean isValidForNative = !isMatMultMemoryBound(m1.rlen, m1.clen, m2.clen) 
 				&& !m1.isInSparseFormat() && !m2.isInSparseFormat()
 				&& (m1.getDenseBlock().isContiguous() || !isSinglePrecision())
 				&& m2.getDenseBlock().isContiguous() //contiguous but not allocated
-				&& 8L * ret.getLength() < Integer.MAX_VALUE;
+				&& 8L * m1.rlen * m2.clen < Integer.MAX_VALUE;
 	
 			if( isValidForNative ) 
 			{
@@ -146,6 +155,15 @@ public class LibMatrixNative
 	public static void tsmm(MatrixBlock m1, MatrixBlock ret, boolean leftTrans, int k) {
 		if( m1.isEmptyBlock(false) )
 			return;
+
+		int dim = leftTrans ? m1.clen : m1.rlen;
+		if( DMLScript.USE_OOC ) {
+			if( !sufficientMultiplyAdds(dim, leftTrans ? m1.rlen : m1.clen, dim) ) {
+				tsmmJava(m1, ret, leftTrans, k);
+				return;
+			}
+		}
+		final int nk = DMLScript.USE_OOC ? 1 : k;
 		
 		if( NativeHelper.isNativeLibraryLoaded() && (ret.clen > 1 || ret.getLength()==1)
 			&& !LibMatrixMult.isOuterProductTSMM(m1.rlen, m1.clen, leftTrans)
@@ -160,7 +178,7 @@ public class LibMatrixNative
 			long nnz = 0;
 			if( a.isContiguous() ) {
 				nnz = NativeHelper.tsmm(a.valuesAt(0),
-					cvals, m1.rlen, m1.clen, leftTrans, k);
+					cvals, m1.rlen, m1.clen, leftTrans, nk);
 			}
 			else { //large blocks (but only leftTrans)
 				//sequential processing of individual blocks to 
@@ -168,14 +186,20 @@ public class LibMatrixNative
 				IntStream.range(0, a.numBlocks()).forEach(bix -> {
 					double[] tmp = new double[m1.clen*m1.clen];
 					NativeHelper.tsmm(a.valuesAt(bix),
-						tmp, a.blockSize(bix), m1.clen, leftTrans, k);
+						tmp, a.blockSize(bix), m1.clen, leftTrans, nk);
 					LibMatrixMult.vectAdd(tmp, cvals, 0, 0, m1.clen*m1.clen);
 				});
 				nnz = ret.recomputeNonZeros();
 			}
-			//TODO flip upper triangular matrix down for consistent
-			//representations with the default java implementation?
-			
+			// native syrk fills the upper triangle only; mirror it like the java implementation
+			if(nnz > -1) {
+				int n = ret.clen;
+				for(int i = 1; i < n; i++)
+					for(int j = 0; j < i; j++)
+						cvals[i * n + j] = cvals[j * n + i];
+				nnz = ret.recomputeNonZeros();
+			}
+
 			if(nnz > -1) {
 				if(DMLScript.STATISTICS) {
 					NativeStatistics.incrementLibMatrixMultTime(System.nanoTime() - start);
@@ -189,10 +213,24 @@ public class LibMatrixNative
 			LOG.warn("Native TSMM failed. Falling back to java version.");
 			NativeStatistics.incrementFailuresCounter();
 		}
+		tsmmJava(m1, ret, leftTrans, k);
+	}
+
+	private static void tsmmJava(MatrixBlock m1, MatrixBlock ret, boolean leftTrans, int k) {
 		if( k > 1 )
 			LibMatrixMult.matrixMultTransposeSelf(m1, ret, leftTrans, k);
 		else
 			LibMatrixMult.matrixMultTransposeSelf(m1, ret, leftTrans);
+	}
+
+	private static boolean nativeOOCMatMult(long rows, long inner, long cols) {
+		if( rows <= 1 || inner <= 1 || cols <= 1 )
+			return false;
+		return inner >= 64 && rows * inner * cols >= MIN_OOC_MATMULT_OPS;
+	}
+
+	private static boolean sufficientMultiplyAdds(long rows, long inner, long cols) {
+		return rows > 1 && inner > 1 && cols > 1 && rows * inner * cols >= MIN_OOC_MULTIPLY_ADDS;
 	}
 	
 	/**

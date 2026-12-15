@@ -48,6 +48,8 @@ public class FastBufferedDataOutputStream extends FilterOutputStream implements 
 	protected int _bufflen;
 	/** The current fill amount of the buffer */
 	protected int _count;
+	/** Total bytes already flushed to the underlying stream */
+	protected long _flushedPosition;
 
 	public FastBufferedDataOutputStream(OutputStream out) {
 		this(out, 8192);
@@ -61,6 +63,14 @@ public class FastBufferedDataOutputStream extends FilterOutputStream implements 
 			throw new IllegalArgumentException("Buffer size not a multiple of 8.");
 		_buff = new byte[size];
 		_bufflen = size;
+	}
+
+	public long getPosition() {
+		return _flushedPosition + _count;
+	}
+
+	public long getFlushedPosition() {
+		return _flushedPosition;
 	}
 
 	@Override
@@ -77,6 +87,7 @@ public class FastBufferedDataOutputStream extends FilterOutputStream implements 
 			flushBuffer(); // flush the buffer first and
 			// forward the array directly
 			out.write(b, off, len);
+			_flushedPosition += len;
 		}
 		else{
 			if (len > _bufflen - _count) 
@@ -102,6 +113,7 @@ public class FastBufferedDataOutputStream extends FilterOutputStream implements 
 	private void flushBuffer() throws IOException {
 		if(_count > 0) {
 			out.write(_buff, 0, _count);
+			_flushedPosition += _count;
 			_count = 0;
 		}
 	}
@@ -154,7 +166,7 @@ public class FastBufferedDataOutputStream extends FilterOutputStream implements 
 			flushBuffer();
 		int tmp = Float.floatToIntBits(v);
 		intToBa(tmp, _buff, _count);
-		_count += 8;
+		_count += 4;
 	}
 
 	@Override

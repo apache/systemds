@@ -47,6 +47,7 @@ import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.apache.commons.math3.random.Well1024a;
 import org.apache.hadoop.io.DataInputBuffer;
+import org.apache.sysds.api.DMLScript;
 import org.apache.sysds.common.Opcodes;
 import org.apache.sysds.common.Types.BlockType;
 import org.apache.sysds.common.Types.CorrectionLocationType;
@@ -130,6 +131,7 @@ public class MatrixBlock extends MatrixValue implements CacheBlock<MatrixBlock>,
 	protected static final Log LOG = LogFactory.getLog(MatrixBlock.class.getName());
 
 	private static final long serialVersionUID = 7319972089143154056L;
+	private static final BlockType[] BLOCK_TYPES = BlockType.values();
 	
 	//sparsity nnz threshold, based on practical experiments on space consumption and performance
 	public static final double SPARSITY_TURN_POINT = 0.4;
@@ -2108,19 +2110,32 @@ public class MatrixBlock extends MatrixValue implements CacheBlock<MatrixBlock>,
 	// Input/Output functions
 	
 	@Override
-	public void readFields(DataInput in) 
-		throws IOException 
+	public void readFields(DataInput in)
+		throws IOException
 	{
+		if(DMLScript.USE_OOC)
+			readFields(in, null, SparseBlock.Type.CSR, false);
+		else
+			readFields(in, SparseBlock.Type.CSR, null, true);
+	}
+
+	public void readFields(DataInput in, SparseBlock.Type sparseType)
+		throws IOException {
+		readFields(in, sparseType, sparseType, false);
+	}
+
+	private void readFields(DataInput in, SparseBlock.Type ultraSparseType, SparseBlock.Type sparseType,
+		boolean reuseSparse) throws IOException {
 		//read basic header (int rlen, int clen, byte type)
 		rlen = in.readInt();
 		clen = in.readInt();
 		byte bformat = in.readByte();
 		
 		//check type information
-		if( bformat<0 || bformat>=BlockType.values().length )
-			throw new IOException("invalid format: '"+bformat+"' (need to be 0-"+BlockType.values().length+").");
+		if( bformat<0 || bformat>=BLOCK_TYPES.length )
+			throw new IOException("invalid format: '"+bformat+"' (need to be 0-"+BLOCK_TYPES.length+").");
 		
-		BlockType format=BlockType.values()[bformat];
+		BlockType format=BLOCK_TYPES[bformat];
 		try 
 		{
 			switch(format)
@@ -2130,7 +2145,7 @@ public class MatrixBlock extends MatrixValue implements CacheBlock<MatrixBlock>,
 					sparse = evalSparseFormatInMemory(rlen, clen, nonZeros);
 					cleanupBlock(true, !(sparse && sparseBlock instanceof SparseBlockCSR));
 					if( sparse )
-						readUltraSparseBlock(in);
+						readUltraSparseBlock(in, ultraSparseType, reuseSparse);
 					else
 						readUltraSparseToDense(in);
 					break;
@@ -2139,7 +2154,7 @@ public class MatrixBlock extends MatrixValue implements CacheBlock<MatrixBlock>,
 					sparse = evalSparseFormatInMemory(rlen, clen, nonZeros);
 					cleanupBlock(sparse, !sparse); 
 					if( sparse )
-						readSparseBlock(in);
+						readSparseBlock(in, sparseType);
 					else
 						readSparseToDense(in);
 					break;
@@ -2230,10 +2245,20 @@ public class MatrixBlock extends MatrixValue implements CacheBlock<MatrixBlock>,
 		nonZeros = nnz;
 	}
 	
-	private void readSparseBlock(DataInput in) 
+	private void readSparseBlock(DataInput in, SparseBlock.Type sparseType)
 		throws IOException 
 	{
-		if( !allocateSparseRowsBlock(false) )
+		if(sparseType == SparseBlock.Type.COO)
+			sparseBlock = new SparseBlockCOO(rlen, (int) nonZeros);
+		else if(sparseType == SparseBlock.Type.CSR) {
+			SparseBlockCSR block = new SparseBlockCSR(rlen, (int) nonZeros);
+			block.initSparse(rlen, (int) nonZeros, in);
+			sparseBlock = block;
+			return;
+		}
+		else if(sparseType == SparseBlock.Type.MCSR)
+			sparseBlock = new SparseBlockMCSR(rlen);
+		else if( !allocateSparseRowsBlock(false) )
 			resetSparse(); //reset if not allocated
 		
 		if( in instanceof MatrixBlockDataInput ) { //fast deserialize
@@ -2282,28 +2307,48 @@ public class MatrixBlock extends MatrixValue implements CacheBlock<MatrixBlock>,
 		}
 	}
 
-	private void readUltraSparseBlock(DataInput in)
-		throws IOException 
+	private void readUltraSparseBlock(DataInput in, SparseBlock.Type ultraSparseType, boolean reuseSparse)
+		throws IOException
 	{
-		//allocate ultra-sparse block in CSR to avoid unnecessary size overhead 
-		//and to allow efficient reset without repeated sparse row allocation
-		
-		//adjust size and ensure reuse block is in CSR format
-		allocateAndResetSparseBlock(false, SparseBlock.Type.CSR);
-		
-		if( clen > 1 ) { //ULTRA-SPARSE BLOCK
-			//block: read ijv-triples (ordered by row and column) via custom 
-			//init to avoid repeated updates of row pointers per append
-			SparseBlockCSR sblockCSR = (SparseBlockCSR) sparseBlock;
-			sblockCSR.initUltraSparse((int)nonZeros, in);
+		if(ultraSparseType == null) {
+			ultraSparseType =
+				SparseBlockFactory.estimateSizeSparseInMemory(SparseBlock.Type.COO, rlen, clen, getSparsity()) <
+				SparseBlockFactory.estimateSizeSparseInMemory(SparseBlock.Type.CSR, rlen, clen, getSparsity()) ?
+					SparseBlock.Type.COO : SparseBlock.Type.CSR;
 		}
-		else { //ULTRA-SPARSE COL
-			//col: read iv-pairs (should never happen since always dense)
-			for(long i=0; i<nonZeros; i++) {
+		if(ultraSparseType == SparseBlock.Type.COO || ultraSparseType == SparseBlock.Type.MCSR) {
+			sparseBlock = ultraSparseType == SparseBlock.Type.MCSR ? new SparseBlockMCSR(rlen) :
+				new SparseBlockCOO(rlen, (int)nonZeros);
+			for(long i = 0; i < nonZeros; i++) {
 				int r = in.readInt();
-				double val = in.readDouble();
-				sparseBlock.allocate(r, 1, 1);
-				sparseBlock.append(r, 0, val);
+				if( clen > 1 )
+					sparseBlock.append(r, in.readInt(), in.readDouble());
+				else
+					sparseBlock.append(r, 0, in.readDouble());
+			}
+		}
+		else {
+			//allocate ultra-sparse block in CSR to avoid unnecessary size overhead
+			//and to allow efficient reset without repeated sparse row allocation
+			if(reuseSparse)
+				allocateAndResetSparseBlock(false, SparseBlock.Type.CSR);
+			else
+				sparseBlock = new SparseBlockCSR(rlen, (int) nonZeros);
+
+			if( clen > 1 ) { //ULTRA-SPARSE BLOCK
+				//block: read ijv-triples (ordered by row and column) via custom
+				//init to avoid repeated updates of row pointers per append
+				SparseBlockCSR sblockCSR = (SparseBlockCSR) sparseBlock;
+				sblockCSR.initUltraSparse((int)nonZeros, in);
+			}
+			else { //ULTRA-SPARSE COL
+				//col: read iv-pairs (should never happen since always dense)
+				for(long i=0; i<nonZeros; i++) {
+					int r = in.readInt();
+					double val = in.readDouble();
+					sparseBlock.allocate(r, 1, 1);
+					sparseBlock.append(r, 0, val);
+				}
 			}
 		}
 	}

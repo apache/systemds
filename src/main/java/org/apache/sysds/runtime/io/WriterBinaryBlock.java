@@ -124,7 +124,11 @@ public class WriterBinaryBlock extends MatrixWriter {
 		boolean sparse = src.isInSparseFormat();
 		final int rlen = src.getNumRows();
 		final int clen = src.getNumColumns();
-		final Writer writer = IOUtilFunctions.getSeqWriter(path, job, _replication);
+		ZOrderLayout layout = ZOrderLayout.of(rlen, clen, blen, src.getNonZeros());
+		if(layout != null)
+			layout = layout.rows(rl / blen, (ru - 1) / blen + 1, (rlen - 1) / blen + 1);
+		final Writer writer = layout == null ? IOUtilFunctions.getSeqWriter(path, job, _replication) :
+			IOUtilFunctions.getSeqWriter(path, job, _replication, 4096, layout.metadata());
 
 		try { 
 	
@@ -141,29 +145,36 @@ public class WriterBinaryBlock extends MatrixWriter {
 				// initialize blocks for reuse (at most 4 different blocks required)
 				MatrixBlock[] blocks = createMatrixBlocksForReuse(rlen, clen, blen, sparse, src.getNonZeros());
 
-				// create and write sub-blocks of matrix
-				for(int blockRow = rl / blen; blockRow < (int) Math.ceil(ru / (double) blen); blockRow++) {
-					for(int blockCol = 0; blockCol < (int) Math.ceil(clen / (double) blen); blockCol++) {
-						int maxRow = (blockRow * blen + blen < rlen) ? blen : rlen - blockRow * blen;
-						int maxCol = (blockCol * blen + blen < clen) ? blen : clen - blockCol * blen;
+				// create and write sub-blocks of matrix, in Z-order if enabled
+				int firstRow = rl / blen;
+				int endRow = (int) Math.ceil(ru / (double) blen);
+				int colBlocks = (int) Math.ceil(clen / (double) blen);
+				ZOrderLayout.TileVisitor<IOException> append = (blockRow, blockCol) -> {
+					int maxRow = (int) Math.min(blen, rlen - blockRow * blen);
+					int maxCol = (int) Math.min(blen, clen - blockCol * blen);
 
-						int row_offset = blockRow * blen;
-						int col_offset = blockCol * blen;
+					int row_offset = (int) blockRow * blen;
+					int col_offset = (int) blockCol * blen;
 
-						// get reuse matrix block
-						MatrixBlock block = getMatrixBlockForReuse(blocks, maxRow, maxCol, blen);
+					// get reuse matrix block
+					MatrixBlock block = getMatrixBlockForReuse(blocks, maxRow, maxCol, blen);
 
-						// copy sub matrix to block
-						src.slice(row_offset, row_offset + maxRow - 1, col_offset, col_offset + maxCol - 1, block);
+					// copy sub matrix to block
+					src.slice(row_offset, row_offset + maxRow - 1, col_offset, col_offset + maxCol - 1, block);
 
-						// append block to sequence file
-						indexes.setIndexes(blockRow + 1, blockCol + 1);
-						writer.append(indexes, block);
+					// append block to sequence file
+					indexes.setIndexes(blockRow + 1, blockCol + 1);
+					writer.append(indexes, block);
 
-						// reset block for later reuse
-						block.reset();
-					}
-				}
+					// reset block for later reuse
+					block.reset();
+				};
+				if(layout != null)
+					layout.forEach(firstRow, endRow, colBlocks, append);
+				else
+					for(int blockRow = firstRow; blockRow < endRow; blockRow++)
+						for(int blockCol = 0; blockCol < colBlocks; blockCol++)
+							append.visit(blockRow, blockCol);
 			}
 		}
 		finally {

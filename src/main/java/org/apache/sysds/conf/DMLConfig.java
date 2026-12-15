@@ -148,6 +148,7 @@ public class DMLConfig
 	public static final String ASYNC_PREFETCH = "sysds.async.prefetch";  // boolean: enable asynchronous prefetching spark/gpu intermediates
 	public static final String ASYNC_SPARK_BROADCAST = "sysds.async.broadcast";  // boolean: enable asynchronous broadcasting CP intermediates
 	public static final String ASYNC_SPARK_CHECKPOINT = "sysds.async.checkpoint";  // boolean: enable compile-time persisting of Spark intermediates
+	public static final String OOC_WRITE_PARTITION_BYTES = "sysds.ooc.write.partition.bytes";
 	//internal config
 	public static final String DEFAULT_SHARED_DIR_PERMISSION = "777"; //for local fs and DFS
 	
@@ -236,6 +237,7 @@ public class DMLConfig
 		_defaultVals.put(ASYNC_PREFETCH,   "false" );
 		_defaultVals.put(ASYNC_SPARK_BROADCAST,  "false" );
 		_defaultVals.put(ASYNC_SPARK_CHECKPOINT,  "false" );
+		_defaultVals.put(OOC_WRITE_PARTITION_BYTES, "auto");
 	}
 	
 	public DMLConfig() {
@@ -350,6 +352,11 @@ public class DMLConfig
 	public double getDoubleValue( String tagName )
 	{
 		return Double.parseDouble( getTextValue(tagName) );
+	}
+
+	public long getLongValue( String tagName )
+	{
+		return Long.parseLong( getTextValue(tagName) );
 	}
 	
 	/**
@@ -491,7 +498,8 @@ public class DMLConfig
 			GPU_MEMORY_ALLOCATOR, GPU_MEMORY_UTILIZATION_FACTOR, USE_SSL_FEDERATED_COMMUNICATION,
 			FEDERATED_SSL_CERT, FEDERATED_SSL_KEY, FEDERATED_SSL_TRUST,
 			DEFAULT_FEDERATED_INITIALIZATION_TIMEOUT, FEDERATED_TIMEOUT, FEDERATED_MONITOR_FREQUENCY, FEDERATED_COMPRESSION,
-			ASYNC_PREFETCH, ASYNC_SPARK_BROADCAST, ASYNC_SPARK_CHECKPOINT, IO_COMPRESSION_CODEC
+			ASYNC_PREFETCH, ASYNC_SPARK_BROADCAST, ASYNC_SPARK_CHECKPOINT, IO_COMPRESSION_CODEC,
+			OOC_WRITE_PARTITION_BYTES
 		}; 
 		
 		StringBuilder sb = new StringBuilder();

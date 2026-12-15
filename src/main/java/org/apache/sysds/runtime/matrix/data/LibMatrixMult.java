@@ -3457,7 +3457,7 @@ public class LibMatrixMult
 
 		if(leftTranspose) {
 			// Operation t(X)%*%X, sparse input and output
-			for(int i=0; i<m; i++)
+			for(int i=0; i<m1.clen; i++)
 				c.allocate(i, 8*SparseRowVector.initialCapacity);
 			SparseRow[] sr = ((SparseBlockMCSR) c).getRows();
 			for( int r=0; r<a.numRows(); r++ ) {
@@ -3469,11 +3469,9 @@ public class LibMatrixMult
 				int rlix = (rl==0) ? 0 : a.posFIndexGTE(r, rl);
 				if(rlix>=0) {
 					int len = apos + alen;
-					for(int i = rlix; i < len && aix[i] < ru; i++) {
-						for (int k = a.posFIndexGTE(r, aix[i]); k < len; k++) {
-							sr[aix[i]].add(c.pos(k) + aix[k], avals[i] * avals[k]);
-						}
-					}
+					for(int i = apos + rlix; i < len && aix[i] < ru; i++)
+						for(int k = i; k < len; k++)
+							sr[aix[i]].add(aix[k], avals[i] * avals[k]);
 				}
 			}
 		}

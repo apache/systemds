@@ -763,6 +763,10 @@ public class QuaternaryOp extends MultiThreadedHop
 			//check for valid CP dimensions and matrix size
 			checkAndSetInvalidCPDimsAndSize();
 		}
+
+		// Only WDIVMM has an OOC quaternary instruction
+		if( _etype == ExecType.OOC && _op != OpOp4.WDIVMM )
+			_etype = ExecType.CP;
 		
 		//mark for recompile (forever)
 		setRequiresRecompileIfNecessary();

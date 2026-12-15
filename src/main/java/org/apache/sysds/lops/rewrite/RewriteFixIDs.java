@@ -31,6 +31,12 @@ import java.util.List;
 
 public class RewriteFixIDs extends LopRewriteRule
 {
+	public static void assignNewIDs(List<Lop> roots) {
+		for(Lop root : roots)
+			assignNewIDLop(root);
+		roots.forEach(Lop::resetVisitStatus);
+	}
+
 	@Override
 	public List<StatementBlock> rewriteLOPinStatementBlock(StatementBlock sb)
 	{
@@ -59,14 +65,11 @@ public class RewriteFixIDs extends LopRewriteRule
 
 	private void assignNewIDStatementBlock(StatementBlock sb) {
 		// Reset the IDs in a depth-first manner
-		if (sb.getLops() != null && !sb.getLops().isEmpty()) {
-			for (Lop root : sb.getLops())
-				assignNewIDLop(root);
-			sb.getLops().forEach(Lop::resetVisitStatus);
-		}
+		if (sb.getLops() != null && !sb.getLops().isEmpty())
+			assignNewIDs(sb.getLops());
 	}
 
-	private void assignNewIDLop(Lop lop) {
+	private static void assignNewIDLop(Lop lop) {
 		if (lop.isVisited())
 			return;
 

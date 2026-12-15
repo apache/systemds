@@ -205,6 +205,10 @@ public class BinaryOp extends MultiThreadedHop {
 
 		//select the execution type
 		ExecType et = optFindExecType();
+		//sort-based statistics have no OOC operator yet
+		if(et == ExecType.OOC && (op == OpOp2.IQM || op == OpOp2.QUANTILE || op == OpOp2.INTERQUANTILE
+			|| op == OpOp2.MEDIAN))
+			et = ExecType.CP;
 		
 		switch(op) 
 		{

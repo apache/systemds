@@ -22,6 +22,7 @@ package org.apache.sysds.hops.rewrite;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.apache.commons.lang3.mutable.MutableInt;
 import org.apache.commons.logging.Log;
@@ -49,6 +50,7 @@ public class SparsityOptimizer {
 	protected static final Log LOG = LogFactory.getLog(SparsityOptimizer.class.getName());
 
 	private SparsityEstimator _estim;
+	private static final double NAIVE_THRESHOLD = 0.3;
 
 	public SparsityOptimizer() {
 		_estim = EstimatorType.valueOf(ConfigurationManager.getDMLConfig()
@@ -299,9 +301,15 @@ public class SparsityOptimizer {
 	}
 
 	private boolean checkSparsityPotential(MMNode sketchArray[]) {
+		boolean potential = true;
+		// all inputs are sparse
+		potential &= Stream.of(sketchArray).allMatch(node -> node.getSparsityInformation() != null &&
+			node.getSparsityInformation().getAvgSparsity() < NAIVE_THRESHOLD);
+		// final result is sparse when estimated using basic average estimator
 		double decisionSparsity = (new EstimatorBasicAvg()).approximateMatrixMultChain(sketchArray);
 		LOG.trace("Decision sparsity estimate of MM Chain result is " + decisionSparsity);
-		return decisionSparsity < 0.3;
+		potential &= decisionSparsity < NAIVE_THRESHOLD;
+		return potential;
 	}
 
 	// Optimize the matrix multiplication chain by rewriting it

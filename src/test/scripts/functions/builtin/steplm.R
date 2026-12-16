@@ -85,12 +85,10 @@ intercept_status = 1;
 X = as.matrix(readMM(paste(args[1], "A.mtx", sep = "")))
 y = as.matrix(readMM(paste(args[1], "B.mtx", sep = "")))
 
-# currently only the forward selection strategy in supported: start from one feature and iteratively add
-# features until AIC improves
-dir = 0;
+# forward selection strategy: start from one feature and iteratively add features while AIC improves
+# backward elimination strategy: start from all features and iteratively remove features while AIC improves
+dir = args[3];
 stop = 0;
-intercept_status = 1;
-thr = 0.001;
 
 print("BEGIN STEPWISE LINEAR REGRESSION SCRIPT");
 print("Reading X and Y...");
@@ -101,7 +99,7 @@ m_orig = ncol(X_orig);
 
 # BEGIN STEPWISE LINEAR REGRESSION
 
-if (dir == 0) {
+if (dir == "forward") {
   continue = TRUE;
   columns_fixed = matrix(0, 1, m_orig);
   columns_fixed_ordered = matrix(0, 1, 1);
@@ -118,7 +116,7 @@ if (dir == 0) {
   }
 
   AICs = matrix(t(AIC_best), 1, m_orig);
-  
+
   boa_ncol = ncol(X_orig);
   if (intercept_status != 0) {
     boa_ncol = boa_ncol + 1
@@ -283,6 +281,37 @@ if (dir == 0) {
     writeMM(as(Selected[1], "CsparseMatrix"), paste(args[2], "S", sep = ""));
   }
 
+} else if (dir == "backward") {
+
+  # Represent each feature as a separate model term for backward elimination
+  df = data.frame(X_orig, y)
+  lm_full = lm(y ~ ., data = df)
+  backward_model = step(lm_full, direction = "backward", trace = 0)
+  coeff = coef(backward_model)
+
+  # Preserve original feature positions with zero coefficients for eliminated features
+  C = matrix(0, nrow = m_orig + 1, ncol = 1)
+  S = matrix(0, nrow = 1, ncol = length(coeff))
+
+  # R stores the intercept first, whereas SystemDS expects it last
+  for (i in 1:length(coeff)) {
+    if (names(coeff)[i] == "(Intercept)") {
+      C[nrow(C), 1] = coeff[i]
+    } else {
+      feature_index = match(names(coeff)[i], names(df)[1:m_orig])
+      C[feature_index, 1] = coeff[i]
+      S[1, i - 1] = feature_index
+    }
+  }
+
+  # Keep S as [0] for the intercept-only model
+  if (length(coeff) > 1) {
+    S[1, length(coeff)] = nrow(C)
+  }
+
+  writeMM(as(C, "CsparseMatrix"), paste(args[2], "C", sep = ""))
+  writeMM(as(S, "CsparseMatrix"), paste(args[2], "S", sep = ""))
+
 } else {
-  stop("Currently only forward selection strategy is supported!");
+  stop("Error: unsupported stepwise regression direction. Please use forward or backward.")
 }

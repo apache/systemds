@@ -46,35 +46,67 @@ public class BuiltinSTEPLmTest extends AutomatedTestBase
 
 	@Test
 	public void testLmMatrixDenseCPlm() {
-		runSTEPLmTest(false, 10, 3, ExecType.CP);
+		runSTEPLmTest(false, 10, 3, ExecType.CP, "forward");
 	}
 
 	@Test
 	public void testLmMatrixSparseCPlm() {
-		runSTEPLmTest(true, 10, 3, ExecType.CP);
+		runSTEPLmTest(true, 10, 3, ExecType.CP, "forward");
 	}
 
 	@Test
 	public void testLmMatrixDenseSPlm() {
-		runSTEPLmTest(false, 10, 3, ExecType.SPARK);
+		runSTEPLmTest(false, 10, 3, ExecType.SPARK, "forward");
 	}
 
 	@Test
 	public void testLmMatrixSparseSPlm() {
-		runSTEPLmTest(true, 10, 3, ExecType.SPARK);
+		runSTEPLmTest(true, 10, 3, ExecType.SPARK, "forward");
 	}
 	
 	@Test
 	public void testLmMatrixDenseCPlm2() {
-		runSTEPLmTest(false, 100, 3, ExecType.CP);
+		runSTEPLmTest(false, 100, 3, ExecType.CP, "forward");
 	}
 
 	@Test
 	public void testLmMatrixSparseCPlm2() {
-		runSTEPLmTest(true, 100, 3, ExecType.CP);
+		runSTEPLmTest(true, 100, 3, ExecType.CP, "forward");
 	}
 
-	private void runSTEPLmTest(boolean sparse, int rows, int cols, ExecType instType) {
+	@Test
+	public void testLmMatrixDenseCPlmBackward() {
+		runSTEPLmTest(false, 100, 3, ExecType.CP, "backward");
+	}
+
+	@Test
+	public void testLmMatrixSparseCPlmBackward() {
+		runSTEPLmTest(true, 100, 3, ExecType.CP, "backward");
+	}
+
+	@Test
+	public void testLmMatrixDenseSPlmBackward() {
+		runSTEPLmTest(false, 100, 3, ExecType.SPARK, "backward");
+	}
+
+	@Test
+	public void testLmMatrixSparseSPlmBackward() {
+		runSTEPLmTest(true, 100, 3, ExecType.SPARK, "backward");
+	}
+
+	// Backward selection retains all features.
+	@Test
+	public void testLmMatrixKeepAllFeaturesBackward() {
+		runSTEPLmTest(false, 10, 3, ExecType.CP, "backward");
+	}
+
+	// Backward selection retains only the third feature.
+	@Test
+	public void testLmMatrixPartialEliminationBackward() {
+		runSTEPLmTest(false, 50, 3, ExecType.CP, "backward");
+	}
+
+	private void runSTEPLmTest(boolean sparse, int rows, int cols, ExecType instType, String direction) {
 		ExecMode platformOld = setExecMode(instType);
 		String dml_test_name = TEST_NAME;
 
@@ -85,9 +117,9 @@ public class BuiltinSTEPLmTest extends AutomatedTestBase
 			String HOME = SCRIPT_DIR + TEST_DIR;
 
 			fullDMLScriptName = HOME + dml_test_name + ".dml";
-			programArgs = new String[]{"-args", input("A"), input("B"), output("C"), output("S")};
+			programArgs = new String[]{"-args", input("A"), input("B"), output("C"), output("S"), direction};
 			fullRScriptName = HOME + TEST_NAME + ".R";
-			rCmd = "Rscript" + " " + fullRScriptName + " " + inputDir() + " " + expectedDir();
+			rCmd = "Rscript" + " " + fullRScriptName + " " + inputDir() + " " + expectedDir() + " " + direction;
 
 			//generate actual dataset
 			double[][] A = getRandomMatrix(rows, cols, 0, 1, sparsity, 7);
@@ -99,7 +131,7 @@ public class BuiltinSTEPLmTest extends AutomatedTestBase
 			runRScript(true);
 
 			//compare matrices
-			//FIXME: currently only scenario w/o any features produce same results
+			// FIXME: For forward selection, only scenarios without selected features currently produce matching results.
 			HashMap<CellIndex, Double> dmlfile = readDMLMatrixFromOutputDir("C");
 			HashMap<CellIndex, Double> dmfile1 = readDMLMatrixFromOutputDir("S");
 			HashMap<CellIndex, Double> rfile = readRMatrixFromExpectedDir("C");

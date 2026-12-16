@@ -21,6 +21,7 @@ package org.apache.sysds.runtime.controlprogram.caching;
 
 import java.io.DataInput;
 import java.io.DataInputStream;
+import java.io.EOFException;
 import java.io.IOException;
 
 import org.apache.sysds.runtime.data.SparseBlock;
@@ -39,12 +40,17 @@ public class CacheDataInput implements DataInput, MatrixBlockDataInput
 
 	@Override
 	public void readFully(byte[] b) throws IOException {
-		throw new IOException("Not supported.");
+		readFully(b, 0, b.length);
 	}
 
 	@Override
 	public void readFully(byte[] b, int off, int len) throws IOException {
-		throw new IOException("Not supported.");
+		if(len < 0 || off < 0 || off > b.length - len)
+			throw new IndexOutOfBoundsException();
+		if(len > _buff.length - _count)
+			throw new EOFException();
+		System.arraycopy(_buff, _count, b, off, len);
+		_count += len;
 	}
 
 	@Override

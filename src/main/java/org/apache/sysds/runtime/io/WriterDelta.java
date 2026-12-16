@@ -24,8 +24,6 @@ import java.util.NoSuchElementException;
 import java.util.Optional;
 
 import org.apache.sysds.conf.ConfigurationManager;
-import org.apache.sysds.runtime.instructions.ooc.OOCStream;
-import org.apache.sysds.runtime.instructions.spark.data.IndexedMatrixValue;
 import org.apache.sysds.runtime.matrix.data.MatrixBlock;
 
 import io.delta.kernel.data.ColumnVector;
@@ -86,14 +84,6 @@ public class WriterDelta extends MatrixWriter {
 		for( int c=0; c<ncol; c++ )
 			schema = schema.add("c" + c, DoubleType.DOUBLE, false);
 		return schema;
-	}
-
-	//not implemented (out-of-core streaming write)
-	@Override
-	public long writeMatrixFromStream(String fname, OOCStream<IndexedMatrixValue> stream, long rlen, long clen, int blen)
-		throws IOException
-	{
-		throw new UnsupportedOperationException("Out-of-core stream write is not supported for the Delta format.");
 	}
 
 	/** Chunks a MatrixBlock into fixed-size columnar batches for the kernel write path. */

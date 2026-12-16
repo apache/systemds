@@ -23,6 +23,7 @@ import java.io.IOException;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
+import org.apache.sysds.api.DMLScript;
 import org.apache.sysds.conf.ConfigurationManager;
 import org.apache.sysds.conf.DMLConfig;
 import org.apache.sysds.hops.OptimizerUtils;
@@ -57,7 +58,7 @@ public class NativeHelper {
 
 	// Useful for deciding whether to use native BLAS in parfor environment.
 	private static int maxNumThreads = -1;
-	private static boolean setMaxNumThreads = false;
+	private static volatile int configuredNumThreads = -1;
 
 	private static final Log LOG = LogFactory.getLog(NativeHelper.class.getName());
 
@@ -87,17 +88,25 @@ public class NativeHelper {
 		if(maxNumThreads == -1)
 			maxNumThreads = OptimizerUtils.getConstrainedNumThreads(-1);
 
-		if(CURRENT_NATIVE_BLAS_STATE == NativeBlasState.SUCCESSFULLY_LOADED_NATIVE_BLAS_AND_IN_USE && !setMaxNumThreads
+		if(CURRENT_NATIVE_BLAS_STATE == NativeBlasState.SUCCESSFULLY_LOADED_NATIVE_BLAS_AND_IN_USE
 				&& maxNumThreads != -1) {
 			/* This method helps us decide whether to use GetPrimitiveArrayCritical or GetDoubleArrayElements in JNI as
 			 * each has different tradeoffs. In current implementation, we always use GetPrimitiveArrayCritical as it
 			 * has proven to be fastest.
 			 * We can revisit this decision later and hence I would not recommend removing this method.
 			 * */
-			setMaxNumThreads(maxNumThreads);
-			setMaxNumThreads = true;
+			int targetThreads = DMLScript.USE_OOC ? 1 : maxNumThreads;
+			if(configuredNumThreads != targetThreads)
+				initMaxNumThreads(targetThreads);
 		}
 		return CURRENT_NATIVE_BLAS_STATE == NativeBlasState.SUCCESSFULLY_LOADED_NATIVE_BLAS_AND_IN_USE;
+	}
+
+	private static synchronized void initMaxNumThreads(int targetThreads) {
+		if(configuredNumThreads != targetThreads) {
+			setMaxNumThreads(targetThreads);
+			configuredNumThreads = targetThreads;
+		}
 	}
 
 	/**

@@ -56,8 +56,11 @@ public abstract class MatrixWriter {
 	 * @param blen The block size
 	 * @throws IOException if an I/O error occurs
 	 */
-	public abstract long writeMatrixFromStream(String fname, OOCStream<IndexedMatrixValue> stream,
-											   long rlen, long clen, int blen) throws IOException;
+	public long writeMatrixFromStream(String fname, OOCStream<IndexedMatrixValue> stream,
+		long rlen, long clen, int blen) throws IOException {
+		throw new UnsupportedOperationException(
+			"Writing from an OOC stream is not supported by " + getClass().getSimpleName() + ".");
+	}
 	
 	public void setForcedParallel(boolean par) {
 		_forcedParallel = par;

@@ -54,13 +54,17 @@ public class SparseBlockCOO extends SparseBlock
 	public SparseBlockCOO(int rlen) {
 		this(rlen, INIT_CAPACITY);
 	}
-	
+
 	public SparseBlockCOO(int rlen, int capacity) {
+		this(rlen, capacity, 0);
+	}
+
+	public SparseBlockCOO(int rlen, int capacity, int size) {
 		_rlen = rlen;
 		_rindexes = new int[capacity];
 		_cindexes = new int[capacity];
 		_values = new double[capacity];
-		_size = 0;
+		_size = size;
 	}
 	
 	/**

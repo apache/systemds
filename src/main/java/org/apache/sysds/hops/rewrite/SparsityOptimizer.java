@@ -22,7 +22,6 @@ package org.apache.sysds.hops.rewrite;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.stream.Stream;
 
 import org.apache.commons.lang3.mutable.MutableInt;
 import org.apache.commons.logging.Log;
@@ -36,10 +35,12 @@ import org.apache.sysds.hops.DataOp;
 import org.apache.sysds.hops.Hop;
 import org.apache.sysds.hops.HopsException;
 import org.apache.sysds.hops.OptimizerUtils;
+import org.apache.sysds.hops.estim.EstimatorBasicAvg;
 import org.apache.sysds.hops.estim.MMNode;
 import org.apache.sysds.hops.estim.SparsityEstimator;
 import org.apache.sysds.hops.estim.SparsityEstimator.OpCode;
 import org.apache.sysds.hops.estim.EstimationUtils.EstimatorType;
+import org.apache.sysds.runtime.DMLRuntimeException;
 import org.apache.sysds.runtime.controlprogram.caching.MatrixObject;
 import org.apache.sysds.runtime.controlprogram.context.ExecutionContext;
 import org.apache.sysds.utils.Explain;
@@ -169,14 +170,23 @@ public class SparsityOptimizer {
 	 * @param dimsArray dimension array
 	 * @return true if all dimensions known
 	 */
-	protected static boolean getDimsArray(Hop hop, List<Hop> chain, double[] dimsArray) {
+	protected static boolean getDimsArray(Hop hop, List<Hop> chain, double[] dimsArray, ExecutionContext ec) {
 		boolean dimsKnown = true;
 
 		// Build the array containing dimensions from all matrices in the chain
 		// check the dimensions in the matrix chain to insure all dimensions are known
-		for(int i=0; i< chain.size(); i++)
-			if(chain.get(i).getDim1() <= 0 || chain.get(i).getDim2() <= 0)
+		for(int i = 0; i < chain.size(); i++) {
+			Hop currentHop = chain.get(i);
+			if((currentHop.getDim1() <= 0 || currentHop.getDim2() <= 0)) {
+				if(currentHop.isMatrix() && ec.containsVariable(currentHop.getName())) {
+					MatrixObject mo = ec.getMatrixObject(currentHop.getName());
+					currentHop.setDim(0, mo.getDim(0));
+					currentHop.setDim(1, mo.getDim(1));
+				}
 				dimsKnown = false;
+				break;
+			}
+		}
 
 		if(dimsKnown) { //populate dims array if all dims known
 			for(int i = 0; i < chain.size(); i++) {
@@ -289,11 +299,9 @@ public class SparsityOptimizer {
 	}
 
 	private boolean checkSparsityPotential(MMNode sketchArray[]) {
-		double roughEstimate = Stream.of(sketchArray).mapToDouble(
-			node -> node.getDataCharacteristics().getSparsity())
-			.reduce(1, (a, b) -> a * b);
-		LOG.trace("Rough sparsitty estimate of MM Chain result is " + roughEstimate);
-		return roughEstimate < 0.3;
+		double decisionSparsity = (new EstimatorBasicAvg()).approximateMatrixMultChain(sketchArray);
+		LOG.trace("Decision sparsity estimate of MM Chain result is " + decisionSparsity);
+		return decisionSparsity < 0.3;
 	}
 
 	// Optimize the matrix multiplication chain by rewriting it
@@ -302,10 +310,10 @@ public class SparsityOptimizer {
 	private Hop sculptMMChain(Hop mmHop, List<Hop> mmChain, List<Hop> mmOperators, ExecutionContext ec) {
 		// Step 2: construct dims array and input matrices
 		double[] dimsArray = new double[mmChain.size() + 1];
-		boolean dimsKnown = getDimsArray(mmHop, mmChain, dimsArray );
 		MMNode[] sketchArray = new MMNode[mmChain.size()];
-		boolean inputMetaAvail = getInputMatrixCharacteristics(mmChain, sketchArray, ec);
-		if(dimsKnown && inputMetaAvail && checkSparsityPotential(sketchArray)) {
+		if(getDimsArray(mmHop, mmChain, dimsArray, ec) && // dimensions are known
+			getInputMatrixCharacteristics(mmChain, sketchArray, ec) && // input sparsity is available
+			checkSparsityPotential(sketchArray)) { // performing sparsity estimation is justified
 			// Step 3: clear the links among Hops within the identified chain
 			clearLinksWithinChain(mmHop, mmOperators);
 
@@ -330,7 +338,7 @@ public class SparsityOptimizer {
 			inputMetaAvail &= ec.containsVariable(currentHop.getName());
 			if(inputMetaAvail) {
 				MatrixObject mo = ec.getMatrixObject(currentHop.getName());
-				sketchArray[counter] =_estim.getInputMMNode(mo.acquireReadAndRelease());
+				sketchArray[counter] = _estim.getInputMMNode(mo.acquireReadAndRelease());
 			}
 			else {
 				break;
@@ -371,6 +379,10 @@ public class SparsityOptimizer {
 					MMNode tmp = new MMNode(dpMatrixS[i][k], dpMatrixS[k+1][j], OpCode.MM);
 					_estim.estim(tmp);
 
+					if(tmp.getLeft().getRows() < 0 || tmp.getLeft().getCols() < 0 || tmp.getRight().getRows() < 0 || tmp.getRight().getCols() < 0)
+						throw new DMLRuntimeException("Cardinalities are undefined.");
+					if(tmp.getLeft().getSparsityInformation().getAvgSparsity() < 0 || tmp.getRight().getSparsityInformation().getAvgSparsity() < 0)
+						throw new DMLRuntimeException("Sparsities are undefined.");
 					// recursive cost computation
 					double cost = dpMatrix[i][k] + dpMatrix[k + 1][j] +
 						OptimizerUtils.getSparsity(tmp.getLeft().getDataCharacteristics()) *

@@ -22,7 +22,6 @@ package org.apache.sysds.hops.estim;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.NotImplementedException;
 import org.apache.sysds.hops.OptimizerUtils;
-import org.apache.sysds.hops.estim.EstimatorBasicAvg.ScalarSparsity;
 import org.apache.sysds.runtime.data.DenseBlock;
 import org.apache.sysds.runtime.data.SparseBlock;
 import org.apache.sysds.runtime.matrix.data.LibMatrixAgg;
@@ -371,31 +370,6 @@ public class EstimatorMatrixHistogram extends SparsityEstimator
 				case DIAG:    return deriveDiagHistogram(h1);
 				case TRANS:   return deriveTransHistogram(h1);
 				case RESHAPE: return deriveReshapeHistogram(h1, (int)misc[0], (int)misc[1]);
-				default:
-					throw new NotImplementedException();
-			}
-		}
-
-		public static SparsityInformation deriveOutputSparsity(MatrixHistogram h1, MatrixHistogram h2, double spOut, OpCode op, long[] misc) {
-			switch(op) {
-				case MM:
-					return new ScalarSparsity(h1.getNumRows(), h2.getNumColumns(), spOut);
-				case MULT:
-				case PLUS:
-				case NEQZERO:
-				case EQZERO:
-					return new ScalarSparsity(h1.getNumRows(), h1.getNumColumns(), spOut);
-				case RBIND:
-					return new ScalarSparsity(h1.getNumRows()+h2.getNumRows(), h1.getNumColumns(), spOut);
-				case CBIND:
-					return new ScalarSparsity(h1.getNumRows(), h1.getNumColumns()+h2.getNumColumns(), spOut);
-				case DIAG:
-					int ncol = h1.getNumColumns()==1 ? h1.getNumRows() : 1;
-					return new ScalarSparsity(h1.getNumRows(), ncol, spOut);
-				case TRANS:
-					return new ScalarSparsity(h1.getNumColumns(), h1.getNumRows(), h1.getAvgSparsity());
-				case RESHAPE:
-					return new ScalarSparsity((int)misc[0], (int)misc[1], spOut);
 				default:
 					throw new NotImplementedException();
 			}

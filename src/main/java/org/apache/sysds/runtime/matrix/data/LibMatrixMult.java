@@ -199,9 +199,7 @@ public class LibMatrixMult
 	public static MatrixBlock matrixMult(MatrixBlock m1, MatrixBlock m2, MatrixBlock ret, boolean fixedRet, int k) {
 		if(m1.isEmptyBlock(false) || m2.isEmptyBlock(false)) 
 			return emptyMatrixMult(m1, m2, ret);
-		
-		// Timing time = new Timing(true);
-		
+
 		// pre analysis
 		boolean m1Perm = m1.isSparsePermutationMatrix();
 		boolean ultraSparse = (fixedRet && ret.sparse) ||
@@ -210,19 +208,19 @@ public class LibMatrixMult
 			&& isSparseOutputMatrixMult(m1, m2);
 
 		// allocate output
-		if(ret == null)
+		if(ret == null) {
 			ret = new MatrixBlock(m1.rlen, m2.clen, ultraSparse | sparse);
-		else 
-			ret.reset(m1.rlen, m2.clen, ultraSparse | sparse);
-
-		if(ret.isInSparseFormat() && ret.getSparseBlock() instanceof SparseBlockMCSR) {
-			// we set the estimated number of non zeros per row to number of columns
-			// to make the allocation of cells more aggressive.
-			((SparseBlockMCSR) ret.getSparseBlock()).setNnzEstimatePerRow(m2.clen, m2.clen);
 		}
-		
-		if(m1.denseBlock instanceof DenseBlockFP64DEDUP){
-			DenseBlockFP64DEDUP tmp = (DenseBlockFP64DEDUP) m1.denseBlock;
+		else {
+			ret.reset(m1.rlen, m2.clen, ultraSparse | sparse);
+			if(ret.isInSparseFormat() && ret.getSparseBlock() instanceof SparseBlockMCSR mcsr) {
+				// we set the estimated number of non zeros per row to number of columns
+				// to make the allocation of cells more aggressive.
+				mcsr.setNnzEstimatePerRow(m2.clen, m2.clen);
+			}
+		}
+
+		if(m1.denseBlock instanceof DenseBlockFP64DEDUP tmp){
 			if(tmp.getNrEmbsPerRow() != 1){
 				//TODO: currently impossible case, since Dedup reshape is not supported yet, once it is, this method needs
 				// to be implemented

@@ -38,6 +38,20 @@ public class EstimatorBasicAvg extends SparsityEstimator
 		return outSparsity;
 	}
 
+	public double approximateMatrixMultChain(MMNode[] inputNodes) {
+		SparsityInformation tmp = inputNodes[0].getSparsityInformation();
+		int r = tmp.getNumRows();
+		int c = tmp.getNumColumns();
+		double sp = tmp.getAvgSparsity();
+		for(int counter = 1; counter < inputNodes.length; counter++) {
+			tmp = inputNodes[counter].getSparsityInformation();
+			sp = estimIntern(r, c, sp, tmp.getNumRows(), tmp.getNumColumns(), tmp.getAvgSparsity(),
+				OpCode.MM).getAvgSparsity();
+			c = tmp.getNumColumns();
+		}
+		return sp;
+	}
+
 	@Override
 	public double estim(MatrixBlock m1, MatrixBlock m2) {
 		return estim(m1, m2, OpCode.MM);

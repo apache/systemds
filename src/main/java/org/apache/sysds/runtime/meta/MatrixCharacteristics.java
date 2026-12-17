@@ -282,7 +282,13 @@ public class MatrixCharacteristics extends DataCharacteristics
 
 	@Override
 	public DataCharacteristics setDim(int i, long dim) {
-		throw new UnsupportedOperationException();
+		if(i == 0)
+			numRows = dim;
+		else if(i == 1)
+			numColumns = dim;
+		else
+			throw new DMLRuntimeException("The Matrix Characteristic has only two dimensions. Cannot set the dimension for index " + i + ".");
+		return this;
 	}
 
 	@Override

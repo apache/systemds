@@ -44,7 +44,10 @@ import org.apache.sysds.hops.estim.EstimationUtils.EstimatorType;
 import org.apache.sysds.runtime.DMLRuntimeException;
 import org.apache.sysds.runtime.controlprogram.caching.MatrixObject;
 import org.apache.sysds.runtime.controlprogram.context.ExecutionContext;
+import org.apache.sysds.runtime.instructions.InstructionUtils;
+import org.apache.sysds.runtime.matrix.data.MatrixBlock;
 import org.apache.sysds.utils.Explain;
+import org.apache.sysds.utils.stats.InfrastructureAnalyzer;
 
 public class SparsityOptimizer {
 	protected static final Log LOG = LogFactory.getLog(SparsityOptimizer.class.getName());
@@ -300,6 +303,16 @@ public class SparsityOptimizer {
 		}
 	}
 
+	private MatrixBlock computeMMChain(MatrixBlock[] inputs) {
+		int localParallelism = InfrastructureAnalyzer.getLocalParallelism();
+		MatrixBlock mOut = null;
+		for(int counter = 1; counter < inputs.length; counter++) {
+			mOut = inputs[counter-1].aggregateBinaryOperations(inputs[counter-1], inputs[counter],
+				InstructionUtils.getMatMultOperator(localParallelism));
+		}
+		return mOut;
+	}
+
 	private boolean checkSparsityPotential(MMNode sketchArray[]) {
 		boolean potential = true;
 		// all inputs are sparse
@@ -320,18 +333,31 @@ public class SparsityOptimizer {
 		double[] dimsArray = new double[mmChain.size() + 1];
 		MMNode[] sketchArray = new MMNode[mmChain.size()];
 		if(getDimsArray(mmHop, mmChain, dimsArray, ec) && // dimensions are known
-			getInputMatrixCharacteristics(mmChain, sketchArray, ec) && // input sparsity is available
-			checkSparsityPotential(sketchArray)) { // performing sparsity estimation is justified
-			// Step 3: clear the links among Hops within the identified chain
-			clearLinksWithinChain(mmHop, mmOperators);
+			getInputMatrixCharacteristics(mmChain, sketchArray, ec)) { // input sparsity is available
+			if(checkSparsityPotential(sketchArray)) { // performing sparsity estimation is justified
+				// Step 3: clear the links among Hops within the identified chain
+				clearLinksWithinChain(mmHop, mmOperators);
 
-			// Step 4: Find the optimal ordering via dynamic programming.
-			int size = mmChain.size();
-			int[][] split = mmChainDPSparse(dimsArray, sketchArray, mmChain.size());
+				// Step 4: Find the optimal ordering via dynamic programming.
+				int size = mmChain.size();
+				int[][] split = mmChainDPSparse(dimsArray, sketchArray, mmChain.size());
 
-			 // Step 5: Relink the hops using the optimal ordering (split[][]) found from DP.
-			LOG.trace("Optimal Sparse MM Chain:");
-			mmChainRelinkHops(mmOperators.get(0), 0, size - 1, mmChain, mmOperators, new MutableInt(1), split, 1);
+				// Step 5: Relink the hops using the optimal ordering (split[][]) found from DP.
+				LOG.trace("Optimal Sparse MM Chain:");
+				mmChainRelinkHops(mmOperators.get(0), 0, size - 1, mmChain, mmOperators, new MutableInt(1), split, 1);
+				return null;
+			}
+			else if(Stream.of(sketchArray).allMatch(node -> node.getData() != null)) {
+				long t0 = System.nanoTime();
+				String varname = StatementBlockRewriteRule.createCutVarName(false);
+				DataOp tRead = HopRewriteUtils.createTransientRead(varname, mmHop);
+				MatrixBlock mmChainRes = computeMMChain(Stream.of(sketchArray).map(node -> node.getData()).toArray(MatrixBlock[]::new));
+				ec.setVariable(varname, ExecutionContext.createMatrixObject(mmChainRes));
+				long t1 = System.nanoTime();
+				LOG.trace("Computed the result of the MM chain directly inside the Sparsity Optimizer in " +
+					((double)(t1 - t0) / 1000000000) + " sec.");
+				return tRead;
+			}
 		}
 		return null;
 	}

@@ -53,7 +53,7 @@ public class LineageCacheEntry {
 	public LineageCacheEntry(LineageItem key, DataType dt, MatrixBlock Mval, ScalarObject Sval, long computetime) {
 		_key = key;
 		_dt = dt;
-		_MBval = Mval;
+		setMBVal(Mval);
 		_SOval = Sval;
 		_computeTime = computetime;
 		_status = isNullVal() ? LineageCacheStatus.EMPTY : LineageCacheStatus.CACHED;
@@ -203,7 +203,7 @@ public class LineageCacheEntry {
 	}
 
 	public synchronized void setValue(MatrixBlock val, long computetime) {
-		_MBval = val;
+		setMBVal(val);
 		_gpuPointer = null;  //Matrix block and gpu object cannot coexist
 		_computeTime = computetime;
 		_status = isNullVal() ? LineageCacheStatus.EMPTY : LineageCacheStatus.CACHED;
@@ -269,7 +269,7 @@ public class LineageCacheEntry {
 	}
 
 	public synchronized void copyValueFrom(LineageCacheEntry src, long computetime) {
-		_MBval = src._MBval;
+		setMBVal(src._MBval);
 		_SOval = src._SOval;
 		_gpuPointer = src._gpuPointer;
 		_rddObject = src._rddObject;
@@ -283,8 +283,22 @@ public class LineageCacheEntry {
 		return _gpuPointer.getDataCharacteristics();
 	}
 
+	protected synchronized void clearMBRef() {
+		setMBVal(null);
+	}
+
+	private void setMBVal(MatrixBlock val) {
+		if(_MBval == val)
+			return;
+		if(_MBval != null)
+			_MBval.decRef();
+		_MBval = val;
+		if(_MBval != null)
+			_MBval.incRef();
+	}
+
 	protected synchronized void setNullValues() {
-		_MBval = null;
+		setMBVal(null);
 		_SOval = null;
 		_serialBytes = null;
 		_status = LineageCacheStatus.EMPTY;

@@ -556,15 +556,17 @@ public class LineageCache
 			}
 
 			long size = e.getSize();
-			if (e._origItem == null)
+			if (e._origItem == null) {
 				_cache.remove(e._key);
-
+				e.clearMBRef();
+			}
 			else {
 				LineageCacheEntry h = _cache.get(e._origItem); //head
 				while (h != null) {
 					LineageCacheEntry tmp = h;
 					h = h._nextEntry;
 					_cache.remove(tmp._key);
+					tmp.clearMBRef();
 				}
 			}
 
@@ -1047,6 +1049,8 @@ public class LineageCache
 
 	public static void resetCache() {
 		synchronized (_cache) {
+			for (LineageCacheEntry e : _cache.values())
+				e.clearMBRef();
 			_cache.clear();
 			LineageCacheEviction.resetEviction();
 			LineageGPUCacheEviction.resetEviction();
@@ -1099,7 +1103,9 @@ public class LineageCache
 		// Place the entry in the weighted queue.
 		LineageCacheEviction.addEntry(newItem);
 		
-		_cache.put(key, newItem);
+		LineageCacheEntry prev = _cache.put(key, newItem);
+		if(prev != null && prev != newItem)
+			prev.clearMBRef();
 	}
 	
 	private static LineageCacheEntry getIntern(LineageItem key) {
@@ -1173,6 +1179,7 @@ public class LineageCache
 		if (!_cache.containsKey(item))
 			return;
 		LineageCacheEntry centry = _cache.get(item);
+		centry.clearMBRef();
 		centry.removeAndNotify();
 		_cache.remove(item);
 	}

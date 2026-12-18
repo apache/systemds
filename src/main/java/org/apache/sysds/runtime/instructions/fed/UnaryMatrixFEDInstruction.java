@@ -19,7 +19,6 @@
 
 package org.apache.sysds.runtime.instructions.fed;
 
-import java.util.Arrays;
 import java.util.concurrent.Future;
 
 import org.apache.sysds.common.Opcodes;
@@ -27,6 +26,7 @@ import org.apache.sysds.common.Types;
 import org.apache.sysds.common.Types.DataType;
 import org.apache.sysds.common.Types.ValueType;
 import org.apache.sysds.hops.fedplanner.FTypes.FType;
+import org.apache.sysds.lops.Unary;
 import org.apache.sysds.runtime.DMLRuntimeException;
 import org.apache.sysds.runtime.controlprogram.caching.MatrixObject;
 import org.apache.sysds.runtime.controlprogram.context.ExecutionContext;
@@ -34,6 +34,7 @@ import org.apache.sysds.runtime.controlprogram.federated.FederatedRequest;
 import org.apache.sysds.runtime.controlprogram.federated.FederatedResponse;
 import org.apache.sysds.runtime.controlprogram.federated.FederationUtils;
 import org.apache.sysds.runtime.functionobjects.Builtin;
+import org.apache.sysds.runtime.functionobjects.Not;
 import org.apache.sysds.runtime.functionobjects.ValueFunction;
 import org.apache.sysds.runtime.instructions.InstructionUtils;
 import org.apache.sysds.runtime.instructions.cp.CPOperand;
@@ -48,6 +49,11 @@ public class UnaryMatrixFEDInstruction extends UnaryFEDInstruction {
 
 	protected UnaryMatrixFEDInstruction(Operator op, CPOperand in, CPOperand out, String opcode, String instr) {
 		super(FEDType.Unary, op, in, out, opcode, instr);
+	}
+
+	protected UnaryMatrixFEDInstruction(Operator op, CPOperand in, CPOperand out, String opcode, String instr,
+		FederatedOutput fedOut) {
+		super(FEDType.Unary, op, in, out, opcode, instr, fedOut);
 	}
 
 	public static boolean isValidOpcode(String opcode) {
@@ -71,18 +77,16 @@ public class UnaryMatrixFEDInstruction extends UnaryFEDInstruction {
 		String[] parts = InstructionUtils.getInstructionPartsWithValueType(str);
 		String opcode = parts[0];
 
-		if(parts.length == 5 &&
-			(opcode.equalsIgnoreCase("exp") || opcode.equalsIgnoreCase("log") || opcode.startsWith("ucum"))) {
+		Types.OpOp1 opType = Types.OpOp1.valueOfByOpcode(opcode);
+		if((parts.length == 5 || parts.length == 6) && Unary.isMultiThreadedOp(opType)) {
 			in.split(parts[1]);
 			out.split(parts[2]);
-			ValueFunction func = Builtin.getBuiltinFnObject(opcode);
-			if(Arrays.asList(new String[] {"ucumk+", "ucum*", "ucumk+*", "ucummin", "ucummax", "exp", "log", "sigmoid"})
-				.contains(opcode)) {
-				UnaryOperator op = new UnaryOperator(func, Integer.parseInt(parts[3]), Boolean.parseBoolean(parts[4]));
-				return new UnaryMatrixFEDInstruction(op, in, out, opcode, str);
-			}
-			else
-				return new UnaryMatrixFEDInstruction(null, in, out, opcode, str);
+			ValueFunction func = opcode.equals(Opcodes.NOT.toString()) ? Not.getNotFnObject()
+				: Builtin.getBuiltinFnObject(opcode);
+			UnaryOperator op = new UnaryOperator(func, Integer.parseInt(parts[3]), Boolean.parseBoolean(parts[4]));
+			if(parts.length == 6)
+				return new UnaryMatrixFEDInstruction(op, in, out, opcode, str, FederatedOutput.valueOf(parts[5]));
+			return new UnaryMatrixFEDInstruction(op, in, out, opcode, str);
 		}
 		opcode = parseUnaryInstruction(str, in, out);
 		return new UnaryMatrixFEDInstruction(InstructionUtils.parseUnaryOperator(opcode), in, out, opcode, str);

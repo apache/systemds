@@ -305,9 +305,9 @@ public class SparsityOptimizer {
 
 	private MatrixBlock computeMMChain(MatrixBlock[] inputs) {
 		int localParallelism = InfrastructureAnalyzer.getLocalParallelism();
-		MatrixBlock mOut = null;
+		MatrixBlock mOut = inputs[0];
 		for(int counter = 1; counter < inputs.length; counter++) {
-			mOut = inputs[counter-1].aggregateBinaryOperations(inputs[counter-1], inputs[counter],
+			mOut = mOut.aggregateBinaryOperations(mOut, inputs[counter],
 				InstructionUtils.getMatMultOperator(localParallelism));
 		}
 		return mOut;

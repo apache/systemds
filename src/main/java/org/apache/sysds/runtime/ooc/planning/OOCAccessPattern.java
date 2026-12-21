@@ -23,12 +23,15 @@ public enum OOCAccessPattern {
 	ROW_MAJOR, COL_MAJOR, ANY, UNKNOWN, UNSET;
 
 	public OOCAccessPattern fused(OOCAccessPattern other) {
-		return switch(this) {
-			case ANY -> other;
-			case UNKNOWN, UNSET -> this;
-			case ROW_MAJOR -> other == ROW_MAJOR || other == ANY ? this : UNKNOWN;
-			case COL_MAJOR -> other == COL_MAJOR || other == ANY ? this : UNKNOWN;
-		};
+		if(this == UNSET || other == UNSET)
+			return UNSET;
+		if(this == UNKNOWN || other == UNKNOWN)
+			return UNKNOWN;
+		if(this == ANY)
+			return other;
+		if(other == ANY || this == other)
+			return this;
+		return UNKNOWN;
 	}
 
 	public OOCAccessPattern transposed() {

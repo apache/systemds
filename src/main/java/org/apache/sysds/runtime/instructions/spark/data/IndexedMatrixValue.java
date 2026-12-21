@@ -24,15 +24,18 @@ import java.io.DataInput;
 import java.io.DataOutput;
 import java.io.IOException;
 import java.io.Serializable;
+import java.util.function.Consumer;
 
 import org.apache.sysds.runtime.matrix.data.MatrixBlock;
 import org.apache.sysds.runtime.matrix.data.MatrixIndexes;
 import org.apache.sysds.runtime.matrix.data.MatrixValue;
 import org.apache.sysds.runtime.ooc.cache.io.SpillableObject;
+import org.apache.sysds.runtime.ooc.cache.io.SpillableObjectRegistry;
 
 public class IndexedMatrixValue implements SpillableObject, Serializable
 {
 	private static final long serialVersionUID = 6723389820806752110L;
+	public static final long OVERHEAD_BYTES = 64;
 
 	private MatrixIndexes _indexes = null;
 	private MatrixValue   _value = null;
@@ -60,11 +63,16 @@ public class IndexedMatrixValue implements SpillableObject, Serializable
 	}
 
 	public IndexedMatrixValue(IndexedMatrixValue that) {
-		this(that._indexes, that._value);
+		this(that.getIndexes(), that.getValue());
 	}
 
 
 	public MatrixIndexes getIndexes() {
+		return _indexes;
+	}
+
+	@Override
+	public MatrixIndexes getMeta() {
 		return _indexes;
 	}
 
@@ -81,31 +89,48 @@ public class IndexedMatrixValue implements SpillableObject, Serializable
 		_value = block2;
 	}
 
+	public boolean isTileContainer() {
+		return false;
+	}
+
+	public int tileCount() {
+		return 1;
+	}
+
+	public IndexedMatrixValue tileAt(int index) {
+		if(index != 0)
+			throw new IndexOutOfBoundsException("Tile index out of range: " + index);
+		return this;
+	}
+
+	public void forEachTile(Consumer<IndexedMatrixValue> consumer) {
+		consumer.accept(this);
+	}
+
+	public int logicalBlockCount(int blocksize) {
+		return 1;
+	}
+
+	public IndexedMatrixValue copyValue() {
+		return new IndexedMatrixValue(new MatrixIndexes(_indexes),
+			SpillableObjectRegistry.copyMatrixBlock((MatrixBlock) _value));
+	}
+
 	@Override
 	public String toString() {
 		return "("+_indexes.getRowIndex()+", "+_indexes.getColumnIndex()+"): \n"+_value;
 	}
 
 	@Override
-	public boolean tryWrite(DataOutput dataOutput) throws IOException {
-		MatrixIndexes ix = _indexes;
-		MatrixValue value = _value;
-		if(ix == null || value == null)
-			return false;
-		ix.write(dataOutput);
-		value.write(dataOutput);
-		return true;
+	public void write(DataOutput dataOutput) throws IOException {
+		_indexes.write(dataOutput);
+		_value.write(dataOutput);
 	}
 
 	@Override
 	public long size() {
 		MatrixBlock block = (MatrixBlock) _value;
-		return Math.max(block.getExactSerializedSize(), block.getInMemorySize());
-	}
-
-	@Override
-	public void discard() {
-		_value = null;
+		return Math.addExact(Math.max(block.getExactSerializedSize(), block.getInMemorySize()), OVERHEAD_BYTES);
 	}
 
 	@Override

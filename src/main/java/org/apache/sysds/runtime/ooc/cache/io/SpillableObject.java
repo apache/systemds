@@ -24,10 +24,21 @@ import java.io.DataOutput;
 import java.io.IOException;
 
 public interface SpillableObject {
-	boolean tryWrite(DataOutput out)  throws IOException;
-	void read(DataInput in)  throws IOException;
+	void write(DataOutput out) throws IOException;
+	void read(DataInput in) throws IOException;
 	long size();
 
-	default void discard() {
+	/** Freezes this object against further in-place mutations before spilling; returns false if a mutation is active. */
+	default boolean trySeal() {
+		return true;
+	}
+
+	/** Returns true while a writer holds the in-place mutation claim on this resident object. */
+	default boolean isMutating() {
+		return false;
+	}
+
+	default Object getMeta() {
+		return null;
 	}
 }

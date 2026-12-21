@@ -19,15 +19,30 @@
 
 package org.apache.sysds.runtime.ooc.store;
 
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicIntegerArray;
 
 public final class CountingLiveness implements MaterializedStore.Liveness {
-	private final AtomicIntegerArray _remaining;
-	private final AtomicIntegerArray _reservable;
+	private final int[] _indexes;
+	private volatile AtomicIntegerArray _remaining;
+	private volatile AtomicIntegerArray _reservable;
 
 	public CountingLiveness(int size, int count) {
+		this(size, count, null);
+	}
+
+	public CountingLiveness(int[] indexes, int count) {
+		this(indexes.length, count, indexes.clone());
+		for(int i = 0; i < indexes.length; i++) {
+			if(indexes[i] < 0 || i > 0 && indexes[i - 1] >= indexes[i])
+				throw new IllegalArgumentException("Indices must be nonnegative and strictly increasing");
+		}
+	}
+
+	private CountingLiveness(int size, int count, int[] indexes) {
 		if(size < 0 || count < 0)
 			throw new IllegalArgumentException("Invalid args: size=" + size + ", count=" + count);
+		_indexes = indexes;
 		_remaining = new AtomicIntegerArray(size);
 		_reservable = new AtomicIntegerArray(size);
 		for(int i = 0; i < size; i++) {
@@ -38,22 +53,42 @@ public final class CountingLiveness implements MaterializedStore.Liveness {
 
 	@Override
 	public boolean needs(int index) {
-		return index >= 0 && index < _remaining.length() && _remaining.get(index) > 0;
+		AtomicIntegerArray remaining = _remaining;
+		int slot = position(index);
+		return remaining != null && slot >= 0 && slot < remaining.length() && remaining.get(slot) > 0;
 	}
 
 	@Override
 	public void consumed(int index) {
-		decrement(_remaining, index);
+		AtomicIntegerArray remaining = _remaining;
+		int slot = position(index);
+		if(remaining != null && slot >= 0 && slot < remaining.length())
+			decrement(remaining, slot);
 	}
 
 	@Override
 	public boolean reserve(int index) {
-		return index >= 0 && index < _reservable.length() && decrement(_reservable, index);
+		AtomicIntegerArray reservable = _reservable;
+		int slot = position(index);
+		return reservable != null && slot >= 0 && slot < reservable.length() && decrement(reservable, slot);
 	}
 
 	@Override
 	public void unreserve(int index) {
-		_reservable.incrementAndGet(index);
+		AtomicIntegerArray reservable = _reservable;
+		int slot = position(index);
+		if(reservable != null && slot >= 0 && slot < reservable.length())
+			reservable.incrementAndGet(slot);
+	}
+
+	@Override
+	public void release() {
+		_remaining = null;
+		_reservable = null;
+	}
+
+	private int position(int index) {
+		return _indexes == null ? index : Arrays.binarySearch(_indexes, index);
 	}
 
 	private static boolean decrement(AtomicIntegerArray counters, int index) {

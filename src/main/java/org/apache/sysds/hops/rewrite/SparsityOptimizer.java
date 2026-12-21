@@ -22,6 +22,8 @@ package org.apache.sysds.hops.rewrite;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import org.apache.commons.lang3.mutable.MutableInt;
@@ -303,25 +305,44 @@ public class SparsityOptimizer {
 		}
 	}
 
-	private MatrixBlock computeMMChain(MatrixBlock[] inputs) {
-		int localParallelism = InfrastructureAnalyzer.getLocalParallelism();
-		MatrixBlock mOut = inputs[0];
-		for(int counter = 1; counter < inputs.length; counter++) {
-			mOut = mOut.aggregateBinaryOperations(mOut, inputs[counter],
+	private MatrixBlock rComputeMMChain(Hop hop, List<MatrixBlock> leftToRightInputs) {
+		if(hop instanceof DataOp)
+			return leftToRightInputs.remove(0);
+		else if(HopRewriteUtils.isMatrixMultiply(hop)) {
+			int localParallelism = InfrastructureAnalyzer.getLocalParallelism();
+
+			Hop leftHop = hop.getInput(0);
+			Hop rightHop = hop.getInput(1);
+			MatrixBlock lhs = rComputeMMChain(leftHop, leftToRightInputs);
+			MatrixBlock rhs = rComputeMMChain(rightHop, leftToRightInputs);
+			return lhs.aggregateBinaryOperations(lhs, rhs,
 				InstructionUtils.getMatMultOperator(localParallelism));
 		}
-		return mOut;
+		throw new UnsupportedOperationException("Directly computing result is only supported " +
+			"for mm chain and its inputs yet.");
 	}
 
 	private boolean checkSparsityPotential(MMNode sketchArray[]) {
 		boolean potential = true;
-		// all inputs are sparse
+		// ALL inputs are sparse
 		potential &= Stream.of(sketchArray).allMatch(node -> node.getSparsityInformation() != null &&
 			node.getSparsityInformation().getAvgSparsity() < NAIVE_THRESHOLD);
 		// final result is sparse when estimated using basic average estimator
 		double decisionSparsity = (new EstimatorBasicAvg()).approximateMatrixMultChain(sketchArray);
 		LOG.trace("Decision sparsity estimate of MM Chain result is " + decisionSparsity);
 		potential &= decisionSparsity < NAIVE_THRESHOLD;
+		return potential;
+	}
+
+	private boolean checkPartialSparsityPotential(MMNode sketchArray[]) {
+		boolean potential = true;
+		// ANY input is sparse
+		potential &= Stream.of(sketchArray).anyMatch(node -> node.getSparsityInformation() != null &&
+			node.getSparsityInformation().getAvgSparsity() < NAIVE_THRESHOLD);
+		// ANY matrix multiplication of two inputs is estimated to being sparse using basic average estimator
+		EstimatorBasicAvg estim = new EstimatorBasicAvg();
+		potential &= IntStream.range(1, sketchArray.length).anyMatch(idx -> estim.estim(
+			sketchArray[idx - 1], sketchArray[idx], OpCode.MM).getAvgSparsity() < NAIVE_THRESHOLD);
 		return potential;
 	}
 
@@ -351,7 +372,8 @@ public class SparsityOptimizer {
 				long t0 = System.nanoTime();
 				String varname = StatementBlockRewriteRule.createCutVarName(false);
 				DataOp tRead = HopRewriteUtils.createTransientRead(varname, mmHop);
-				MatrixBlock mmChainRes = computeMMChain(Stream.of(sketchArray).map(node -> node.getData()).toArray(MatrixBlock[]::new));
+				MatrixBlock mmChainRes = rComputeMMChain(mmHop, new ArrayList<MatrixBlock>(
+					Stream.of(sketchArray).map(node -> node.getData()).collect(Collectors.toList())));
 				ec.setVariable(varname, ExecutionContext.createMatrixObject(mmChainRes));
 				long t1 = System.nanoTime();
 				LOG.trace("Computed the result of the MM chain directly inside the Sparsity Optimizer in " +
@@ -403,7 +425,7 @@ public class SparsityOptimizer {
 
 		//compute cost-optimal chains for increasing chain sizes
 		for(int l = 2; l <= size; l++) { // chain length
-			for(int i = 0; i < size - l + 1; i++) {
+			for(int i = 0; i < size - l + 1; i++) { // all possible sub-chains of length l
 				int j = i + l - 1;
 				// find cost of (i,j)
 				dpMatrix[i][j] = Double.MAX_VALUE;
@@ -413,9 +435,11 @@ public class SparsityOptimizer {
 					MMNode tmp = new MMNode(dpMatrixS[i][k], dpMatrixS[k+1][j], OpCode.MM);
 					_estim.estim(tmp);
 
-					if(tmp.getLeft().getRows() < 0 || tmp.getLeft().getCols() < 0 || tmp.getRight().getRows() < 0 || tmp.getRight().getCols() < 0)
+					if(tmp.getLeft().getRows() < 0 || tmp.getLeft().getCols() < 0 ||
+						tmp.getRight().getRows() < 0 || tmp.getRight().getCols() < 0)
 						throw new DMLRuntimeException("Cardinalities are undefined.");
-					if(tmp.getLeft().getSparsityInformation().getAvgSparsity() < 0 || tmp.getRight().getSparsityInformation().getAvgSparsity() < 0)
+					if(tmp.getLeft().getSparsityInformation().getAvgSparsity() < 0 ||
+						tmp.getRight().getSparsityInformation().getAvgSparsity() < 0)
 						throw new DMLRuntimeException("Sparsities are undefined.");
 					// recursive cost computation
 					double cost = dpMatrix[i][k] + dpMatrix[k + 1][j] +

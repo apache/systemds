@@ -21,23 +21,24 @@ package org.apache.sysds.runtime.ooc.planning;
 
 import org.apache.sysds.runtime.matrix.data.MatrixIndexes;
 import org.apache.sysds.runtime.meta.DataCharacteristics;
+import org.apache.sysds.runtime.ooc.util.OOCBlockGrid;
 
 public enum OOCStoreLayout {
 	ROW_MAJOR, COL_MAJOR;
+
+	public OOCAccessPattern accessPattern() {
+		return this == COL_MAJOR ? OOCAccessPattern.COL_MAJOR : OOCAccessPattern.ROW_MAJOR;
+	}
 
 	public int linearize(MatrixIndexes indexes, DataCharacteristics characteristics) {
 		return linearize(indexes.getRowIndex(), indexes.getColumnIndex(), characteristics);
 	}
 
 	public int linearize(long row, long col, DataCharacteristics characteristics) {
-		checkCharacteristics(characteristics);
-		long index = this == ROW_MAJOR ? (row - 1) * characteristics.getNumColBlocks() + col -
-			1 : (col - 1) * characteristics.getNumRowBlocks() + row - 1;
-		return Math.toIntExact(index);
+		return OOCBlockGrid.of(characteristics).slot(this, row, col);
 	}
 
-	private static void checkCharacteristics(DataCharacteristics characteristics) {
-		if(characteristics == null || !characteristics.dimsKnown() || characteristics.getBlocksize() <= 0)
-			throw new IllegalArgumentException("Materialized store layout requires known dimensions and block size.");
+	public MatrixIndexes delinearize(int index, DataCharacteristics characteristics) {
+		return OOCBlockGrid.of(characteristics).indexes(this, index);
 	}
 }

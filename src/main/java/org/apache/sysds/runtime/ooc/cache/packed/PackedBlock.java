@@ -44,17 +44,15 @@ public final class PackedBlock implements SpillableObject {
 	}
 
 	@Override
-	public boolean tryWrite(DataOutput out) throws IOException {
+	public void write(DataOutput out) throws IOException {
 		out.writeInt(values.length);
 		for(int i = 0; i < values.length; i++) {
 			out.writeLong(sizes[i]);
 			Object value = values[i];
 			if(!(value instanceof SpillableObject spillable))
-				return false;
-			if(!SpillableObjectRegistry.tryWrite(out, spillable))
-				return false;
+				throw new IOException("Unsupported packed value type: " + (value == null ? "null" : value.getClass().getName()));
+			SpillableObjectRegistry.write(out, spillable);
 		}
-		return true;
 	}
 
 	@Override

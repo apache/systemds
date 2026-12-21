@@ -633,8 +633,7 @@ public class OOCMatrixIOHandler implements OOCIOHandler {
 			SpillableObject so = (SpillableObject) entry.getDataUnsafe(); // Get data without requiring pin
 			if(so == null)
 				return 0;
-			if(!SpillableObjectRegistry.tryWrite(dos, so))
-				return 0;
+			SpillableObjectRegistry.write(dos, so);
 
 			long offsetAfter = dos.getPosition();
 			if(future.isCancelled())

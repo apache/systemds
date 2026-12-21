@@ -283,6 +283,9 @@ public final class MaterializedStore<T extends SpillableObject> {
 	}
 
 	public interface Liveness {
+		default void release() {
+		}
+
 		boolean needs(int index);
 
 		void consumed(int index);

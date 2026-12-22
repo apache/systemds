@@ -19,8 +19,10 @@
 
 package org.apache.sysds.hops.rewrite;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -322,6 +324,60 @@ public class SparsityOptimizer {
 			"for mm chain and its inputs yet.");
 	}
 
+	private MMNode[] precomputeLeafMMs(MMNode[] sketchArray, List<Hop> mmChain,
+		List<Hop> mmOperators, ExecutionContext ec) {
+
+		List<MMNode> sketchList = Arrays.asList(sketchArray);
+		List<MMNode> newSketchList = new ArrayList<MMNode>();
+		Collections.reverse(sketchList);
+		ArrayDeque<MMNode> rightToLeftInputNodes = new ArrayDeque<MMNode>(sketchList);
+		if(rightToLeftInputNodes.size() != mmChain.size())
+			throw new DMLRuntimeException("Input nodes and input hops must have the same length.");
+		int localParallelism = InfrastructureAnalyzer.getLocalParallelism();
+		EstimatorBasicAvg estimBA = new EstimatorBasicAvg();
+		for(int counter = mmOperators.size() - 1; counter >= 0; counter--) {
+			Hop mmOp = mmOperators.get(counter);
+			if(HopRewriteUtils.isMatrixMultiply(mmOp) && mmOp.getInput(0) instanceof DataOp &&
+				mmOp.getInput(1) instanceof DataOp) { // MM with both input data available in memory
+				MMNode rightNode = rightToLeftInputNodes.pop();
+				MMNode leftNode = rightToLeftInputNodes.pop();
+				if(estimBA.estim(leftNode, rightNode, OpCode.MM).getAvgSparsity() > NAIVE_THRESHOLD) {
+					// MM is dense: compute directly to obtain real sparsity of intermediate
+					String varname = StatementBlockRewriteRule.createCutVarName(false);
+					DataOp tRead = HopRewriteUtils.createTransientRead(varname, mmOp);
+					MatrixBlock lhs = leftNode.getData();
+					MatrixBlock rhs = rightNode.getData();
+					// execute matrix multiplication
+					MatrixBlock out = lhs.aggregateBinaryOperations(lhs, rhs,
+						InstructionUtils.getMatMultOperator(localParallelism));
+					// set result in symbol table
+					ec.setVariable(varname, ExecutionContext.createMatrixObject(out));
+					rightToLeftInputNodes.push(estimBA.getInputMMNode(out));
+					mmOperators.remove(counter);
+					mmChain.remove(rightToLeftInputNodes.size());
+					mmChain.set(rightToLeftInputNodes.size() - 1, tRead);
+					List<Hop> parents = mmOp.getParent();
+					for(int parentIdx = 0; parentIdx < parents.size(); parentIdx++) {
+						Hop parentHop = parents.get(parentIdx);
+						HopRewriteUtils.replaceChildReference(parentHop, mmOp, tRead);
+					}
+					LOG.trace("Directly computed leaf MM " + mmOp.getName() +
+						" and replaced by transient read " + tRead.getName());
+				}
+				else { // MM is sparse: leave MM for sparsity rewrites
+					newSketchList.add(rightNode);
+					newSketchList.add(leftNode);
+				}
+			}
+			else if(HopRewriteUtils.isMatrixMultiply(mmOp) && mmOp.getInput(0) instanceof DataOp ||
+				mmOp.getInput(1) instanceof DataOp) { // MM and only one input is available
+				newSketchList.add(rightToLeftInputNodes.pop()); // skip single available input
+			}
+		}
+		Collections.reverse(newSketchList);
+		return newSketchList.toArray(MMNode[]::new);
+	}
+
 	private boolean checkSparsityPotential(MMNode sketchArray[]) {
 		boolean potential = true;
 		// ALL inputs are sparse
@@ -355,7 +411,13 @@ public class SparsityOptimizer {
 		MMNode[] sketchArray = new MMNode[mmChain.size()];
 		if(getDimsArray(mmHop, mmChain, dimsArray, ec) && // dimensions are known
 			getInputMatrixCharacteristics(mmChain, sketchArray, ec)) { // input sparsity is available
-			if(checkSparsityPotential(sketchArray)) { // performing sparsity estimation is justified
+			if(checkSparsityPotential(sketchArray) || checkPartialSparsityPotential(sketchArray)) { // performing sparsity estimation is justified
+				if(checkPartialSparsityPotential(sketchArray)) {
+					sketchArray = precomputeLeafMMs(sketchArray, mmChain, mmOperators, ec);
+					if(mmChain.size() == 1)
+						return null; // precomputed the entire matrix multiplication chain: nothing left
+				}
+
 				// Step 3: clear the links among Hops within the identified chain
 				clearLinksWithinChain(mmHop, mmOperators);
 

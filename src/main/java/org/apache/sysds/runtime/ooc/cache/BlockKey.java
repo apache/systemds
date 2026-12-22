@@ -38,6 +38,14 @@ public class BlockKey implements Comparable<BlockKey> {
 		return _sequenceNumber;
 	}
 
+	public long streamId() {
+		return _streamId;
+	}
+
+	public long sequenceNumber() {
+		return _sequenceNumber;
+	}
+
 	@Override
 	public int compareTo(@NotNull BlockKey blockKey) {
 		int cmp = Long.compare(_streamId, blockKey._streamId);

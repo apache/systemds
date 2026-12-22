@@ -25,6 +25,8 @@ import org.apache.sysds.runtime.data.SparseBlockCSR;
 import org.apache.sysds.runtime.instructions.spark.data.IndexedMatrixValue;
 import org.apache.sysds.runtime.matrix.data.MatrixBlock;
 import org.apache.sysds.runtime.ooc.cache.packed.PackedBlock;
+import org.apache.sysds.runtime.ooc.cache.packed.ReblockStagingPack;
+import org.apache.sysds.runtime.ooc.cache.packed.StagingPack;
 import org.apache.sysds.runtime.ooc.data.DenseVectorPartition;
 import org.apache.sysds.runtime.ooc.data.HierarchicalIndexedMatrixValue;
 import org.apache.sysds.runtime.ooc.data.PackedIndexedMatrixValue;
@@ -37,6 +39,8 @@ import java.io.IOException;
 public final class SpillableObjectRegistry {
 	private static final byte INDEXED_MATRIX_VALUE = 1;
 	private static final byte PACKED_BLOCK = 2;
+	private static final byte REBLOCK_STAGING = 3;
+	private static final byte SUBDIVISION_STAGING = 6;
 	private static final byte PACKED_INDEXED_MATRIX_VALUE = 8;
 	private static final byte HIERARCHICAL_INDEXED_MATRIX_VALUE = 9;
 	private static final byte DENSE_VECTOR_PARTITION = 11;
@@ -99,11 +103,21 @@ public final class SpillableObjectRegistry {
 				value.read(in);
 				return value;
 			}
+			case SUBDIVISION_STAGING: {
+				StagingPack pack = new StagingPack();
+				pack.read(in);
+				return pack;
+			}
 			case INDEXED_MATRIX_VALUE: {
 				IndexedMatrixValue matrix = new IndexedMatrixValue();
 				matrix.getIndexes().readFields(in);
 				matrix.setValue(readMatrixBlock(in));
 				return matrix;
+			}
+			case REBLOCK_STAGING: {
+				ReblockStagingPack pack = new ReblockStagingPack();
+				pack.read(in);
+				return pack;
 			}
 			case PACKED_BLOCK: {
 				PackedBlock packed = new PackedBlock();
@@ -130,8 +144,12 @@ public final class SpillableObjectRegistry {
 			return HIERARCHICAL_INDEXED_MATRIX_VALUE;
 		if(obj instanceof PackedIndexedMatrixValue)
 			return PACKED_INDEXED_MATRIX_VALUE;
+		if(obj instanceof StagingPack)
+			return SUBDIVISION_STAGING;
 		if(obj instanceof IndexedMatrixValue)
 			return INDEXED_MATRIX_VALUE;
+		if(obj instanceof ReblockStagingPack)
+			return REBLOCK_STAGING;
 		if(obj instanceof PackedBlock)
 			return PACKED_BLOCK;
 		if(obj instanceof DenseVectorPartition)

@@ -41,6 +41,14 @@ import java.util.List;
 import java.util.function.BooleanSupplier;
 
 public class OOCUtils {
+	public static long memoryCharge(MatrixBlock block) {
+		return Math.max(block.getExactSerializedSize(), block.getInMemorySize());
+	}
+
+	public static long memoryCharge(IndexedMatrixValue value) {
+		return value.size();
+	}
+
 	public static OOCFuture<BlockEntry> pinAdmitted(OOCCache cache, long streamId, long sequenceNumber,
 		MemoryAllowance allowance, BooleanSupplier cancelled) {
 		if(cancelled.getAsBoolean())

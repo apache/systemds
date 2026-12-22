@@ -21,7 +21,6 @@ package org.apache.sysds.runtime.ooc.stream;
 
 import org.apache.sysds.runtime.DMLRuntimeException;
 import org.apache.sysds.runtime.controlprogram.caching.CacheableData;
-import org.apache.sysds.runtime.instructions.ooc.CachingStream;
 import org.apache.sysds.runtime.instructions.ooc.OOCStream;
 import org.apache.sysds.runtime.meta.DataCharacteristics;
 import org.apache.sysds.runtime.ooc.primitives.OOCPrimitive;
@@ -77,16 +76,6 @@ public class FilteredOOCStream<T> implements OOCStream<T> {
 	@Override
 	public void propagateFailure(DMLRuntimeException re) {
 		_sourceStream.propagateFailure(re);
-	}
-
-	@Override
-	public boolean hasStreamCache() {
-		return _sourceStream.hasStreamCache();
-	}
-
-	@Override
-	public CachingStream getStreamCache() {
-		return _sourceStream.getStreamCache();
 	}
 
 	@Override

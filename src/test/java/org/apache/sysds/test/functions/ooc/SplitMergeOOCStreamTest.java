@@ -23,7 +23,6 @@ import org.apache.sysds.common.Types.FileFormat;
 import org.apache.sysds.common.Types.ValueType;
 import org.apache.sysds.runtime.controlprogram.caching.MatrixObject;
 import org.apache.sysds.runtime.controlprogram.context.ExecutionContext;
-import org.apache.sysds.runtime.instructions.ooc.CachingStream;
 import org.apache.sysds.runtime.instructions.ooc.OOCInstruction;
 import org.apache.sysds.runtime.instructions.ooc.OOCStream;
 import org.apache.sysds.runtime.instructions.ooc.SubscribableTaskQueue;
@@ -32,6 +31,7 @@ import org.apache.sysds.runtime.matrix.data.MatrixBlock;
 import org.apache.sysds.runtime.matrix.data.MatrixIndexes;
 import org.apache.sysds.runtime.meta.MatrixCharacteristics;
 import org.apache.sysds.runtime.meta.MetaDataFormat;
+import org.apache.sysds.runtime.ooc.store.MaterializedStoreStreamable;
 import org.apache.sysds.test.AutomatedTestBase;
 import org.apache.sysds.test.TestUtils;
 import org.junit.Assert;
@@ -63,7 +63,6 @@ public class SplitMergeOOCStreamTest extends AutomatedTestBase {
 		List<OOCStream<IndexedMatrixValue>> splits = h.split(src, partitionByRow(3), 3);
 		OOCStream<IndexedMatrixValue> merged = h.merge(splits);
 
-		Assert.assertFalse("Merged stream should not expose cache for non-cached inputs", merged.hasStreamCache());
 		feed(src, input);
 		Map<Long, IndexedMatrixValue> outByKey = h.collect(merged);
 		assertSameItems(outByKey, input);
@@ -73,17 +72,17 @@ public class SplitMergeOOCStreamTest extends AutomatedTestBase {
 	public void testSplitMergeCached() {
 		PrimitiveHarness h = new PrimitiveHarness();
 		SubscribableTaskQueue<IndexedMatrixValue> base = new SubscribableTaskQueue<>();
-		CachingStream cache = new CachingStream(base);
+		MaterializedStoreStreamable cache = new MaterializedStoreStreamable(base, null);
 		List<IndexedMatrixValue> input = createInput(24);
 
 		feed(base, input);
 
 		OOCStream<IndexedMatrixValue> cachedRead = cache.getReadStream();
+		cache.scheduleMaterializedStoreDeletion();
 		List<OOCStream<IndexedMatrixValue>> splits = h.split(cachedRead, partitionByRow(4), 4);
 		OOCStream<IndexedMatrixValue> merged = h.merge(splits);
+		cachedRead.start();
 
-		Assert.assertTrue("Merged stream should expose cache when all inputs share one cache", merged.hasStreamCache());
-		Assert.assertSame("Merged stream should expose the shared cache", cache, merged.getStreamCache());
 		Map<Long, IndexedMatrixValue> outByKey = h.collect(merged);
 		assertSameItems(outByKey, input);
 	}
@@ -152,9 +151,10 @@ public class SplitMergeOOCStreamTest extends AutomatedTestBase {
 		OOCStream<IndexedMatrixValue> rightC1 = rightByCol.get(0);
 		OOCStream<IndexedMatrixValue> rightC2 = rightByCol.get(1);
 
-		CachingStream rightC1Cache = h.cache(rightC1);
+		MaterializedStoreStreamable rightC1Cache = h.cache(rightC1);
 		OOCStream<IndexedMatrixValue> rightC1ForCritical = rightC1Cache.getReadStream();
 		OOCStream<IndexedMatrixValue> rightC1ForTail = rightC1Cache.getReadStream();
+		rightC1Cache.scheduleMaterializedStoreDeletion();
 
 		SubscribableTaskQueue<IndexedMatrixValue> outCol1 = new SubscribableTaskQueue<>();
 		SubscribableTaskQueue<IndexedMatrixValue> outCol2 = new SubscribableTaskQueue<>();
@@ -254,8 +254,8 @@ public class SplitMergeOOCStreamTest extends AutomatedTestBase {
 			return mergeOOCStreams(streams);
 		}
 
-		CachingStream cache(OOCStream<IndexedMatrixValue> stream) {
-			return new CachingStream(stream);
+		MaterializedStoreStreamable cache(OOCStream<IndexedMatrixValue> stream) {
+			return new MaterializedStoreStreamable(stream, null);
 		}
 
 		<R> CompletableFuture<Void> map(OOCStream<IndexedMatrixValue> in, OOCStream<R> out,

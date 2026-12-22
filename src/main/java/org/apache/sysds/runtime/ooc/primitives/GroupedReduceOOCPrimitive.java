@@ -25,7 +25,6 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 
 import org.apache.sysds.runtime.DMLRuntimeException;
-import org.apache.sysds.runtime.instructions.ooc.CachingStream;
 import org.apache.sysds.runtime.instructions.ooc.OOCStream;
 import org.apache.sysds.runtime.instructions.ooc.OOCStreamable;
 import org.apache.sysds.runtime.instructions.ooc.SubscribableTaskQueue;
@@ -118,7 +117,7 @@ public final class GroupedReduceOOCPrimitive extends OOCPrimitive {
 		_outputStream = _output.getWriteStream();
 		_ready = new SubscribableTaskQueue<>();
 		getContext().addInStream(input).addOutStream(_outputStream, _ready);
-		_table = new StateTable<>(OOCCacheManager.getGlobalCache(), CachingStream._streamSeq.getNextID());
+		_table = new StateTable<>(OOCCacheManager.getGlobalCache(), OOCCacheManager.nextStreamId());
 
 		OOCInstructionUtils.submitCloseableOOCTasks(_ready, this::process, getContext())
 			.whenComplete((ignored, error) -> {

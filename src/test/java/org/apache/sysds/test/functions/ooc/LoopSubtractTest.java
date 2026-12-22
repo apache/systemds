@@ -24,7 +24,6 @@ import org.apache.sysds.runtime.io.MatrixWriter;
 import org.apache.sysds.runtime.io.MatrixWriterFactory;
 import org.apache.sysds.runtime.matrix.data.MatrixBlock;
 import org.apache.sysds.runtime.meta.MatrixCharacteristics;
-import org.apache.sysds.runtime.ooc.cache.OOCCacheManager;
 import org.apache.sysds.runtime.util.DataConverter;
 import org.apache.sysds.runtime.util.HDFSTool;
 import org.apache.sysds.test.AutomatedTestBase;
@@ -80,7 +79,6 @@ public class LoopSubtractTest extends AutomatedTestBase {
 			HDFSTool.writeMetaDataFile(input(INPUT_NAME_Y + ".mtd"), Types.ValueType.FP64,
 				new MatrixCharacteristics(rows, cols, 1000, Y_mb.getNonZeros()), Types.FileFormat.BINARY);
 
-			OOCCacheManager.getCache().updateLimits(60000000, 100000000);
 			runTest(true, false, null, -1);
 
 			programArgs = new String[] {"-explain", "-stats",

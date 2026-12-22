@@ -71,8 +71,6 @@ public class InMemoryQueueCallback<T> implements OOCStream.QueueCallback<T> {
 			long bytes = _handle._reservedBytes;
 			if(bytes <= 0 || _handle._allow == allowance)
 				return true;
-			if(_handle._cacheIdx >= 0)
-				return false;
 			if(!allowance.tryReserve(bytes))
 				return false;
 			_handle._allow.release(bytes);
@@ -86,12 +84,7 @@ public class InMemoryQueueCallback<T> implements OOCStream.QueueCallback<T> {
 			long bytes = _handle._reservedBytes;
 			if(bytes <= 0 || _handle._allow == allowance)
 				return;
-			if(_handle._cacheIdx >= 0)
-				throw new IllegalStateException("Cannot transfer ownership of a cached allowance callback.");
-			if(allowance instanceof CachedAllowance cached)
-				cached.admitBlocking(bytes);
-			else
-				allowance.reserveBlocking(bytes);
+			allowance.reserveBlocking(bytes);
 			_handle._allow.release(bytes);
 			_handle._allow = allowance;
 		}
@@ -138,7 +131,6 @@ public class InMemoryQueueCallback<T> implements OOCStream.QueueCallback<T> {
 		private MemoryAllowance _allow;
 		private long _reservedBytes;
 		private volatile DMLRuntimeException _failure;
-		private int _cacheIdx;
 
 		private CallbackHandle(T result, DMLRuntimeException failure, MemoryAllowance allow, long reservedBytes) {
 			_result = result;
@@ -146,7 +138,6 @@ public class InMemoryQueueCallback<T> implements OOCStream.QueueCallback<T> {
 			_refCtr = new AtomicInteger(1);
 			_allow = allow;
 			_reservedBytes = reservedBytes;
-			_cacheIdx = -1;
 		}
 
 		private T get() {
@@ -157,18 +148,6 @@ public class InMemoryQueueCallback<T> implements OOCStream.QueueCallback<T> {
 
 		private boolean isEos() {
 			return _failure == null && _result == null;
-		}
-
-		synchronized void attachCachedAllowance(CachedAllowance allowance, int index) {
-			if(_allow != allowance)
-				throw new IllegalStateException("Callback ownership must already belong to the cached allowance.");
-			if(_cacheIdx >= 0 && _cacheIdx != index)
-				throw new IllegalStateException("Callback is already attached to a different cached slot.");
-			_cacheIdx = index;
-		}
-
-		synchronized void detachCachedAllowance() {
-			_cacheIdx = -1;
 		}
 
 		boolean isExclusiveToRoot() {
@@ -185,7 +164,6 @@ public class InMemoryQueueCallback<T> implements OOCStream.QueueCallback<T> {
 			_result = null;
 			_allow.release(_reservedBytes);
 			_reservedBytes = 0;
-			_cacheIdx = -1;
 		}
 	}
 
@@ -202,8 +180,6 @@ public class InMemoryQueueCallback<T> implements OOCStream.QueueCallback<T> {
 				throw handle._failure;
 			if(!handle.isExclusiveToRoot())
 				throw new IllegalStateException("Cannot extract a managed payload while callback aliases exist.");
-			if(handle._cacheIdx >= 0)
-				throw new IllegalStateException("Cannot extract a managed payload from a cached-slot callback.");
 			T result = handle._result;
 			if(result == null)
 				throw new IllegalStateException("Cannot extract a managed payload from an empty callback.");

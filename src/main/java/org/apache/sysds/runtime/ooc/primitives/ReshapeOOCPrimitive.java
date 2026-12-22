@@ -21,7 +21,6 @@ package org.apache.sysds.runtime.ooc.primitives;
 
 import org.apache.sysds.runtime.DMLRuntimeException;
 import org.apache.sysds.runtime.data.DenseBlockFP64;
-import org.apache.sysds.runtime.instructions.ooc.CachingStream;
 import org.apache.sysds.runtime.instructions.ooc.OOCStream;
 import org.apache.sysds.runtime.instructions.ooc.OOCStreamable;
 import org.apache.sysds.runtime.instructions.spark.data.IndexedMatrixValue;
@@ -843,6 +842,6 @@ public class ReshapeOOCPrimitive extends OOCPrimitive {
 		_sliceBytes = (OOCUtils.estimateFullTileBytes(_in.getDataCharacteristics()) +
 			(_blen - 1) * MatrixBlock.getHeaderSize()) / _blen;
 
-		_table = new StateTable<>(OOCCacheManager.getGlobalCache(), CachingStream._streamSeq.getNextID());
+		_table = new StateTable<>(OOCCacheManager.getGlobalCache(), OOCCacheManager.nextStreamId());
 	}
 }

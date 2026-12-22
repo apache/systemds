@@ -52,11 +52,10 @@ public class TeeOOCInstruction extends ComputationOOCInstruction {
 	 * Increments the reference counter of a stream by the set amount.
 	 */
 	public static void incrRef(OOCStreamable<IndexedMatrixValue> stream, int incr) {
-		if(!stream.hasStreamCache() && !stream.hasMaterializedStore())
+		if(!stream.hasMaterializedStore())
 			return;
-		OOCStreamable<IndexedMatrixValue> handle = stream.hasStreamCache() ? stream.getStreamCache() : stream;
 
-		Integer ref = refCtr.compute(handle, (k, v) -> {
+		Integer ref = refCtr.compute(stream, (k, v) -> {
 			if (v == null)
 				v = 0;
 			v += incr;
@@ -64,14 +63,12 @@ public class TeeOOCInstruction extends ComputationOOCInstruction {
 		});
 
 		if(ref == null)
-			scheduleDeletion(handle);
+			scheduleDeletion(stream);
 	}
 
 	private static void scheduleDeletion(OOCStreamable<IndexedMatrixValue> stream) {
 		if(stream.hasMaterializedStore())
 			stream.scheduleMaterializedStoreDeletion();
-		else
-			stream.getStreamCache().scheduleDeletion();
 	}
 
 	protected TeeOOCInstruction(OOCType type, CPOperand in1, CPOperand out, String opcode, String istr) {
@@ -93,8 +90,8 @@ public class TeeOOCInstruction extends ComputationOOCInstruction {
 		OOCStreamable<IndexedMatrixValue> streamable = min.getStreamable();
 		OOCStreamable<IndexedMatrixValue> handle;
 
-		if(streamable.hasStreamCache() || streamable.hasMaterializedStore()) {
-			handle = streamable.hasStreamCache() ? streamable.getStreamCache() : streamable;
+		if(streamable.hasMaterializedStore()) {
+			handle = streamable;
 			incrRef(handle, 1);
 		}
 		else {

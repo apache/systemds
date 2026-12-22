@@ -26,7 +26,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.ToIntFunction;
 
-import org.apache.sysds.runtime.instructions.ooc.CachingStream;
 import org.apache.sysds.runtime.instructions.ooc.OOCStream;
 import org.apache.sysds.runtime.instructions.ooc.OOCStreamable;
 import org.apache.sysds.runtime.instructions.spark.data.IndexedMatrixValue;
@@ -123,7 +122,7 @@ public final class MaterializeOOCPrimitive extends OOCPrimitive {
 			MaterializedStore<IndexedMatrixValue> store;
 			synchronized(this) {
 				int consumers = _reusable ? 1 + _consumers : _consumers;
-				store = new MaterializedStore<>(OOCCacheManager.getGlobalCache(), CachingStream._streamSeq.getNextID(),
+				store = new MaterializedStore<>(OOCCacheManager.getGlobalCache(), OOCCacheManager.nextStreamId(),
 					_reusable ? -1 : _expectedReaders, consumers, logicalLayout ? _layout : null,
 					logicalLayout ? characteristics : null);
 				_materializedStore = store;

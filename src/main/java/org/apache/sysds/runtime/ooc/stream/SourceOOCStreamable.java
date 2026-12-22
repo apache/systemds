@@ -20,7 +20,6 @@
 package org.apache.sysds.runtime.ooc.stream;
 
 import org.apache.sysds.runtime.controlprogram.caching.CacheableData;
-import org.apache.sysds.runtime.instructions.ooc.CachingStream;
 import org.apache.sysds.runtime.instructions.ooc.OOCStream;
 import org.apache.sysds.runtime.instructions.ooc.OOCStreamable;
 import org.apache.sysds.runtime.instructions.spark.data.IndexedMatrixValue;
@@ -42,16 +41,6 @@ public class SourceOOCStreamable implements OOCStreamable<IndexedMatrixValue> {
 	@Override
 	public OOCStream<IndexedMatrixValue> getWriteStream() {
 		return _reservedReadStream != null ? _reservedReadStream : _data.getStreamHandle();
-	}
-
-	@Override
-	public boolean hasStreamCache() {
-		return false;
-	}
-
-	@Override
-	public CachingStream getStreamCache() {
-		return null;
 	}
 
 	@Override

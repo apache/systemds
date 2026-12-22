@@ -32,9 +32,6 @@ import org.apache.sysds.runtime.instructions.spark.data.IndexedMatrixValue;
 import org.apache.sysds.runtime.matrix.data.MatrixBlock;
 import org.apache.sysds.runtime.matrix.data.MatrixIndexes;
 import org.apache.sysds.runtime.matrix.operators.Operator;
-import org.apache.sysds.runtime.ooc.cache.BlockEntry;
-import org.apache.sysds.runtime.ooc.cache.BlockKey;
-import org.apache.sysds.runtime.ooc.cache.OOCCacheManager;
 import org.apache.sysds.runtime.ooc.stats.OOCEventLog;
 import org.apache.sysds.runtime.ooc.stream.FilteredOOCStream;
 import org.apache.sysds.runtime.ooc.stream.MergedOOCStream;
@@ -43,14 +40,11 @@ import org.apache.sysds.runtime.ooc.stream.StreamContext;
 import org.apache.sysds.runtime.ooc.stream.TaskContext;
 import org.apache.sysds.runtime.ooc.util.OOCInstructionUtils;
 import scala.Tuple2;
-import scala.Tuple4;
-import scala.Tuple5;
 
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -316,128 +310,83 @@ public abstract class OOCInstruction extends Instruction {
 		addInStream(qIn, broadcast);
 		addOutStream(qOut);
 
-		boolean leftCached = qIn.hasStreamCache();
-		boolean rightCached = broadcast.hasStreamCache();
-		CachingStream leftCache = leftCached ? qIn.getStreamCache() : new CachingStream(qIn);
-		CachingStream rightCache = rightCached ? broadcast.getStreamCache() : new CachingStream(broadcast);
-		leftCache.activateIndexing();
-		rightCache.activateIndexing();
-
-		leftCache.incrSubscriberCount(1); // Prevent early block deletion as we may read elements twice
-		rightCache.incrSubscriberCount(1);
-
-		Map<P, List<MatrixIndexes>> availableLeftInput = new ConcurrentHashMap<>();
-		Map<P, BroadcastedElement> availableBroadcastInput = new ConcurrentHashMap<>();
-
-		OOCStream<Tuple4<P, OOCStream.QueueCallback<IndexedMatrixValue>, OOCStream.QueueCallback<IndexedMatrixValue>, BroadcastedElement>> broadcastingQueue = createWritableStream();
-		AtomicInteger waitCtr = new AtomicInteger(1);
+		Map<P, List<OOCStream.QueueCallback<IndexedMatrixValue>>> waitingLeft = new ConcurrentHashMap<>();
+		Map<P, OOCStream.QueueCallback<IndexedMatrixValue>> broadcastByKey = new ConcurrentHashMap<>();
+		Map<P, BroadcastedElement> broadcastElemByKey = new ConcurrentHashMap<>();
 		Object lock = new Object();
-		OOCStream<IndexedMatrixValue> leftReadStream = leftCached ? qIn : leftCache.getReadStream();
-		OOCStream<IndexedMatrixValue> rightReadStream = rightCached ? broadcast : rightCache.getReadStream();
 
-		CompletableFuture<Void> fut1 = submitOOCTasks(List.of(leftReadStream, rightReadStream), (i, tmp) -> {
+		CompletableFuture<Void> fut = submitOOCTasks(List.of(qIn, broadcast), (i, tmp) -> {
 			P key = i == 0 ? onLeft.apply(tmp.get()) : onRight.apply(tmp.get());
-
-			if(i == 0) { // qIn stream
+			if(i == 0) {
+				OOCStream.QueueCallback<IndexedMatrixValue> bCb;
 				BroadcastedElement b;
-
 				synchronized(lock) {
-					b = availableBroadcastInput.get(key);
-
-					if(b == null) {
-						availableLeftInput.compute(key, (k, v) -> {
-							if(v == null)
-								v = new ArrayList<>();
-							v.add(tmp.get().getIndexes());
-							return v;
-						});
+					bCb = broadcastByKey.get(key);
+					b = broadcastElemByKey.get(key);
+					if(bCb == null) {
+						waitingLeft.computeIfAbsent(key, k -> new ArrayList<>()).add(tmp.keepOpen());
 						return;
 					}
+					bCb = bCb.keepOpen();
 				}
-
-				// Then items are present in cache
-				waitCtr.incrementAndGet();
-				OOCCacheManager.requestManyBlocks(
-					List.of(leftCache.peekCachedBlockKey(tmp.get().getIndexes()), rightCache.peekCachedBlockKey(b.idx)))
-					.whenComplete((items, err) -> {
-						try {
-							broadcastingQueue
-								.enqueue(new Tuple4<>(key, items.get(0).keepOpen(), items.get(1).keepOpen(), b));
+				try(OOCStream.QueueCallback<IndexedMatrixValue> pinned = bCb) {
+					b.value = pinned.get();
+					qOut.enqueue(mapper.apply(tmp.get(), b));
+					if(b.tryRelease()) {
+						OOCStream.QueueCallback<IndexedMatrixValue> removed;
+						synchronized(lock) {
+							removed = broadcastByKey.remove(key);
+							broadcastElemByKey.remove(key);
 						}
-						finally {
-							items.forEach(OOCStream.QueueCallback::close);
-						}
-					});
+						if(removed != null)
+							removed.close();
+					}
+				}
 			}
-			else { // broadcast stream
+			else {
+				OOCStream.QueueCallback<IndexedMatrixValue> kept = tmp.keepOpen();
 				BroadcastedElement b = new BroadcastedElement(tmp.get().getIndexes());
-				List<MatrixIndexes> queued;
+				b.value = kept.get();
+				List<OOCStream.QueueCallback<IndexedMatrixValue>> queued;
 				synchronized(lock) {
-					availableBroadcastInput.put(key, b);
-					queued = availableLeftInput.remove(key);
+					broadcastByKey.put(key, kept);
+					broadcastElemByKey.put(key, b);
+					queued = waitingLeft.remove(key);
 				}
-
 				if(queued != null) {
-					for(MatrixIndexes idx : queued) {
-						waitCtr.incrementAndGet();
-
-						OOCCacheManager.requestManyBlocks(List.of(leftCache.peekCachedBlockKey(idx),
-							rightCache.peekCachedBlockKey(tmp.get().getIndexes()))).whenComplete((items, err) -> {
-								try {
-									broadcastingQueue.enqueue(
-										new Tuple4<>(key, items.get(0).keepOpen(), items.get(1).keepOpen(), b));
+					for(OOCStream.QueueCallback<IndexedMatrixValue> leftCb : queued) {
+						try(leftCb) {
+							qOut.enqueue(mapper.apply(leftCb.get(), b));
+							if(b.tryRelease()) {
+								OOCStream.QueueCallback<IndexedMatrixValue> removed;
+								synchronized(lock) {
+									removed = broadcastByKey.remove(key);
+									broadcastElemByKey.remove(key);
 								}
-								finally {
-									items.forEach(OOCStream.QueueCallback::close);
-								}
-							});
+								if(removed != null)
+									removed.close();
+							}
+						}
 					}
 				}
 			}
 		});
-		fut1 = fut1.thenApply(v -> {
-			if(waitCtr.decrementAndGet() == 0)
-				broadcastingQueue.closeInput();
-			return null;
-		});
 
-		CompletableFuture<Void> fut2 = submitOOCTasks(List.of(broadcastingQueue), (i, tpl) -> {
-			final BroadcastedElement b = tpl.get()._4();
-			final OOCStream.QueueCallback<IndexedMatrixValue> lValue = tpl.get()._2();
-			final OOCStream.QueueCallback<IndexedMatrixValue> bValue = tpl.get()._3();
-
-			try(lValue; bValue) {
-				b.value = bValue.get();
-				leftCache.incrProcessingCount(lValue.get().getIndexes(), 1);
-				qOut.enqueue(mapper.apply(lValue.get(), b));
-
-				if(b.tryRelease()) {
-					availableBroadcastInput.remove(tpl.get()._1());
-					rightCache.incrProcessingCount(b.idx, 1); // Correct for incremented subscriber count to allow block
-																// deletion
-				}
-			}
-
-			if(waitCtr.decrementAndGet() == 0)
-				broadcastingQueue.closeInput();
-		});
-
-		if(!qIn.hasStreamCache())
-			leftCache.scheduleDeletion();
-		if(!broadcast.hasStreamCache())
-			rightCache.scheduleDeletion();
-
-		CompletableFuture<Void> fut = CompletableFuture.allOf(fut1, fut2);
 		final StreamContext context = _streamContext.copy();
 		qIn.start();
 		broadcast.start();
 		return fut.thenRun(() -> {
-			availableBroadcastInput.forEach((k, v) -> {
-				rightCache.incrProcessingCount(v.idx, 1);
-			});
-			availableBroadcastInput.clear();
+			broadcastByKey.values().forEach(OOCStream.QueueCallback::close);
+			broadcastByKey.clear();
+			broadcastElemByKey.clear();
+			waitingLeft.values().forEach(l -> l.forEach(OOCStream.QueueCallback::close));
+			waitingLeft.clear();
 			qOut.closeInput();
 		}).exceptionally(t -> {
+			broadcastByKey.values().forEach(OOCStream.QueueCallback::close);
+			broadcastByKey.clear();
+			waitingLeft.values().forEach(l -> l.forEach(OOCStream.QueueCallback::close));
+			waitingLeft.clear();
 			context.failAll(DMLRuntimeException.of(t));
 			return null;
 		});
@@ -450,100 +399,70 @@ public abstract class OOCInstruction extends Instruction {
 		addInStream(left, right);
 		addOutStream(out);
 
-		boolean leftCached = left.hasStreamCache();
-		boolean rightCached = right.hasStreamCache();
-		CachingStream leftCache = leftCached ? left.getStreamCache() : new CachingStream(left);
-		CachingStream rightCache = rightCached ? right.getStreamCache() : new CachingStream(right);
-		leftCache.activateIndexing();
-		rightCache.activateIndexing();
+		Map<P, Tuple2<List<OOCStream.QueueCallback<IndexedMatrixValue>>, List<OOCStream.QueueCallback<IndexedMatrixValue>>>> joinMap =
+			new ConcurrentHashMap<>();
 
-		leftCache.incrSubscriberCount(1); // Prevent early block deletion as we may read elements twice
-		rightCache.incrSubscriberCount(1);
-
-		Map<P, Tuple2<List<BroadcastedElement>, List<BroadcastedElement>>> joinMap = new ConcurrentHashMap<>();
-
-		OOCStream<Tuple5<P, OOCStream.QueueCallback<IndexedMatrixValue>, OOCStream.QueueCallback<IndexedMatrixValue>, BroadcastedElement, BroadcastedElement>> joinQueue = createWritableStream();
-		AtomicInteger waitCtr = new AtomicInteger(1);
-		OOCStream<IndexedMatrixValue> leftReadStream = leftCached ? left : leftCache.getReadStream();
-		OOCStream<IndexedMatrixValue> rightReadStream = rightCached ? right : rightCache.getReadStream();
-
-		CompletableFuture<Void> fut1 = submitOOCTasks(List.of(leftReadStream, rightReadStream), (i, tmp) -> {
+		CompletableFuture<Void> fut = submitOOCTasks(List.of(left, right), (i, tmp) -> {
 			boolean leftItem = i == 0;
 			P key = (leftItem ? leftOn : rightOn).apply(tmp.get());
-			Tuple2<List<BroadcastedElement>, List<BroadcastedElement>> tuple = joinMap.computeIfAbsent(key,
-				k -> new Tuple2<>(new ArrayList<>(releaseRightCount), new ArrayList<>(releaseLeftCount)));
-			BroadcastedElement b = new BroadcastedElement(tmp.get().getIndexes());
-			List<BroadcastedElement> matches = leftItem ? tuple._2 : tuple._1;
-			List<BroadcastedElement> toInsert = leftItem ? tuple._1 : tuple._2;
-			int matchesSize;
+			Tuple2<List<OOCStream.QueueCallback<IndexedMatrixValue>>, List<OOCStream.QueueCallback<IndexedMatrixValue>>> tuple =
+				joinMap.computeIfAbsent(key, k -> new Tuple2<>(new ArrayList<>(releaseRightCount), new ArrayList<>(releaseLeftCount)));
+			OOCStream.QueueCallback<IndexedMatrixValue> kept = tmp.keepOpen();
+			List<OOCStream.QueueCallback<IndexedMatrixValue>> matchesCopy;
 			boolean remove;
 			synchronized(tuple) {
-				toInsert.add(b);
-				matchesSize = matches.size();
-				waitCtr.addAndGet(matchesSize);
+				List<OOCStream.QueueCallback<IndexedMatrixValue>> toInsert = leftItem ? tuple._1 : tuple._2;
+				List<OOCStream.QueueCallback<IndexedMatrixValue>> matches = leftItem ? tuple._2 : tuple._1;
+				toInsert.add(kept);
+				matchesCopy = new ArrayList<>(matches.size());
+				for(OOCStream.QueueCallback<IndexedMatrixValue> m : matches)
+					matchesCopy.add(m.keepOpen());
 				remove = tuple._1.size() == releaseRightCount && tuple._2.size() == releaseLeftCount;
 			}
 
-			// We have the guarantee that matches is append only so we don't need to synchronize for this
-			for(int mIdx = 0; mIdx < matchesSize; mIdx++) {
-				BroadcastedElement e = matches.get(mIdx);
-				OOCCacheManager.requestManyBlocks(List.of(leftCache.peekCachedBlockKey(leftItem ? b.idx : e.idx),
-					rightCache.peekCachedBlockKey(leftItem ? e.idx : b.idx))).thenApply(joined -> {
-						try {
-							joinQueue.enqueue(new Tuple5<>(key, joined.get(0).keepOpen(), joined.get(1).keepOpen(),
-								leftItem ? b : e, leftItem ? e : b));
-						}
-						finally {
-							joined.forEach(OOCStream.QueueCallback::close);
-						}
-						return null;
-					}).exceptionally(t -> {
-						joinQueue.propagateFailure(DMLRuntimeException.of(t));
-						return null;
-					});
+			for(OOCStream.QueueCallback<IndexedMatrixValue> m : matchesCopy) {
+				try(m) {
+					R res = leftItem ? mapper.apply(tmp.get(), m.get()) : mapper.apply(m.get(), tmp.get());
+					out.enqueue(res);
 				}
-
-			if(remove)
-				joinMap.remove(key);
-		});
-		fut1 = fut1.thenApply(v -> {
-			if(waitCtr.decrementAndGet() == 0)
-				joinQueue.closeInput();
-			return null;
-		});
-
-		CompletableFuture<Void> fut2 = mapOOC(joinQueue, out, tpl -> {
-			final BroadcastedElement bLeft = tpl._4();
-			final BroadcastedElement bRight = tpl._5();
-			final OOCStream.QueueCallback<IndexedMatrixValue> lValue = tpl._2();
-			final OOCStream.QueueCallback<IndexedMatrixValue> rValue = tpl._3();
-			R res;
-
-			try(lValue; rValue) {
-				res = mapper.apply(lValue.get(), rValue.get());
-				int leftCtr = bLeft.incrProcessCtrAndGet();
-				int rightCtr = bRight.incrProcessCtrAndGet();
-
-				if(leftCtr == releaseLeftCount)
-					leftCache.incrProcessingCount(bLeft.idx,
-						1); // Correct for incremented subscriber count to allow block deletion
-				if(rightCtr == releaseRightCount)
-					rightCache.incrProcessingCount(bRight.idx, 1);
 			}
 
-			if(waitCtr.decrementAndGet() == 0)
-				joinQueue.closeInput();
-			return res;
+			if(remove && joinMap.remove(key, tuple)) {
+				synchronized(tuple) {
+					tuple._1.forEach(OOCStream.QueueCallback::close);
+					tuple._2.forEach(OOCStream.QueueCallback::close);
+					tuple._1.clear();
+					tuple._2.clear();
+				}
+			}
 		});
-
-		if(!left.hasStreamCache())
-			leftCache.scheduleDeletion();
-		if(!right.hasStreamCache())
-			rightCache.scheduleDeletion();
 
 		left.start();
 		right.start();
-		return CompletableFuture.allOf(fut1, fut2);
+		return fut.thenRun(() -> {
+			joinMap.values().forEach(tuple -> {
+				synchronized(tuple) {
+					tuple._1.forEach(OOCStream.QueueCallback::close);
+					tuple._2.forEach(OOCStream.QueueCallback::close);
+					tuple._1.clear();
+					tuple._2.clear();
+				}
+			});
+			joinMap.clear();
+			out.closeInput();
+		}).exceptionally(t -> {
+			joinMap.values().forEach(tuple -> {
+				synchronized(tuple) {
+					tuple._1.forEach(OOCStream.QueueCallback::close);
+					tuple._2.forEach(OOCStream.QueueCallback::close);
+					tuple._1.clear();
+					tuple._2.clear();
+				}
+			});
+			joinMap.clear();
+			out.propagateFailure(DMLRuntimeException.of(t));
+			return null;
+		});
 	}
 
 	protected static class BroadcastedElement {
@@ -601,45 +520,23 @@ public abstract class OOCInstruction extends Instruction {
 			throw new DMLRuntimeException("joinOOC(list) requires the same number of streams and key functions.");
 
 		final int n = qIn.size();
-
-		CachingStream[] caches = new CachingStream[n];
-		boolean[] explicitCaching = new boolean[n];
-
-		for(int i = 0; i < n; i++) {
-			OOCStream<IndexedMatrixValue> s = qIn.get(i);
-			explicitCaching[i] = !s.hasStreamCache();
-			caches[i] = explicitCaching[i] ? new CachingStream(s) : s.getStreamCache();
-			caches[i].activateIndexing();
-			// One additional consumption for the materialization when emitting
-			caches[i].incrSubscriberCount(1);
-		}
-
-		Map<P, MatrixIndexes[]> seen = new ConcurrentHashMap<>();
-
-		OOCStream<List<OOCStream.QueueCallback<IndexedMatrixValue>>> materialized = createWritableStream();
-
-		List<OOCStream<IndexedMatrixValue>> rStreams = new ArrayList<>(caches.length);
-		for(int i = 0; i < caches.length; i++)
-			rStreams.add(explicitCaching[i] ? caches[i].getReadStream() : qIn.get(i));
-
-		AtomicInteger processing = new AtomicInteger(1);
+		@SuppressWarnings("unchecked")
+		Map<P, OOCStream.QueueCallback<IndexedMatrixValue>[]> seen = new ConcurrentHashMap<>();
 
 		addInStream(qIn.toArray(OOCStream[]::new));
 		addOutStream(qOut);
 
-		CompletableFuture<Void> future = pipeOOC(rStreams, (i, tmp) -> {
-			Function<IndexedMatrixValue, P> keyFn = on.get(i);
-			P key = keyFn.apply(tmp.get());
-			MatrixIndexes idx = tmp.get().getIndexes();
-
-			MatrixIndexes[] arr = seen.computeIfAbsent(key, k -> new MatrixIndexes[n]);
+		CompletableFuture<Void> future = submitOOCTasks(qIn, (i, tmp) -> {
+			P key = on.get(i).apply(tmp.get());
+			@SuppressWarnings("unchecked")
+			OOCStream.QueueCallback<IndexedMatrixValue>[] arr = seen.computeIfAbsent(key,
+				k -> new OOCStream.QueueCallback[n]);
 			boolean ready;
 			synchronized(arr) {
-				arr[i] = idx;
+				arr[i] = tmp.keepOpen();
 				ready = true;
 				for(int j = 0; j < arr.length; j++) {
-					MatrixIndexes ix = arr[j];
-					if (ix == null) {
+					if(arr[j] == null) {
 						ready = false;
 						break;
 					}
@@ -649,195 +546,82 @@ public abstract class OOCInstruction extends Instruction {
 			if(!ready || !seen.remove(key, arr))
 				return;
 
-			processing.incrementAndGet();
-			List<BlockKey> entries = new ArrayList<>(arr.length);
-			for(int j = 0; j < arr.length; j++)
-				entries.add(caches[j].peekCachedBlockKey(arr[j]));
-
-			var f = OOCCacheManager.requestManyBlocks(entries);
-			f.whenComplete((r, err) -> {
-				try {
-					if(err != null) {
-						if(err instanceof DMLRuntimeException)
-							materialized.propagateFailure((DMLRuntimeException) err);
-						else if(err instanceof Exception)
-							materialized.propagateFailure(new DMLRuntimeException(err));
-						else
-							materialized.propagateFailure(new DMLRuntimeException(new Exception(err)));
-						return;
-					}
-					List<OOCStream.QueueCallback<IndexedMatrixValue>> outList = new ArrayList<>(r.size());
-					for(int j = 0; j < r.size(); j++) {
-						if(explicitCaching[j]) {
-							outList.add(r.get(j).keepOpen());
-						}
-						else {
-							outList.add(r.get(j).keepOpen());
-						}
-						caches[j].incrProcessingCount(r.get(j).get().getIndexes(), 1);
-					}
-					materialized.enqueue(outList);
-					r.forEach(OOCStream.QueueCallback::close);
-				}
-				catch(Throwable t) {
-					throw t;
-				}
-				finally {
-					if(processing.decrementAndGet() == 0)
-						materialized.closeInput();
-				}
-			});
-		});
-
-		future.whenComplete((r, err) -> {
-			if (processing.decrementAndGet() == 0) {
-				materialized.closeInput();
-			}
-		});
-
-		CompletableFuture<Void> outFuture = mapOOC(materialized, qOut, cb -> {
 			try {
-				List<IndexedMatrixValue> imvs = cb.stream().map(OOCStream.QueueCallback::get).toList();
-				return mapper.apply(imvs);
+				List<IndexedMatrixValue> imvs = new ArrayList<>(n);
+				for(int j = 0; j < n; j++)
+					imvs.add(arr[j].get());
+				qOut.enqueue(mapper.apply(imvs));
 			}
 			finally {
-				cb.forEach(OOCStream.QueueCallback::close);
+				for(int j = 0; j < n; j++)
+					arr[j].close();
 			}
 		});
 
-		for(int i = 0; i < n; i++) {
-			if (explicitCaching[i])
-				caches[i].scheduleDeletion();
-		}
-
 		qIn.forEach(OOCStream::start);
-		return outFuture;
+		return future.thenRun(() -> {
+			seen.values().forEach(arr -> {
+				for(OOCStream.QueueCallback<IndexedMatrixValue> cb : arr)
+					if(cb != null)
+						cb.close();
+			});
+			seen.clear();
+			qOut.closeInput();
+		}).exceptionally(err -> {
+			seen.values().forEach(arr -> {
+				for(OOCStream.QueueCallback<IndexedMatrixValue> cb : arr)
+					if(cb != null)
+						cb.close();
+			});
+			seen.clear();
+			qOut.propagateFailure(DMLRuntimeException.of(err));
+			return null;
+		});
 	}
 
 	protected CompletableFuture<Void> groupedReduceOOC(OOCStream<IndexedMatrixValue> qIn, OOCStream<IndexedMatrixValue> qOut, BiFunction<IndexedMatrixValue, IndexedMatrixValue, IndexedMatrixValue> reduce, int emitCount) {
 		addInStream(qIn);
 		addOutStream(qOut);
 
-		if(qIn.hasStreamCache())
-			throw new UnsupportedOperationException();
 		Map<MatrixIndexes, Aggregator> aggregators = new ConcurrentHashMap<>();
-		AtomicInteger busyCtr = new AtomicInteger(1);
-		CompletableFuture<Void> outFuture = new CompletableFuture<>();
-
 		CompletableFuture<Void> pipeFuture = pipeOOC(qIn, cb -> {
-			Aggregator agg = aggregators.compute(cb.get().getIndexes(), (k, v) -> {
-				if(v == null) {
-					v = new Aggregator(reduce, emitCount);
-					busyCtr.incrementAndGet();
-					v.getFuture().thenApply(imv -> {
-						qOut.enqueue(imv);
-						if(busyCtr.decrementAndGet() == 0)
-							outFuture.complete(null);
-						return null;
-					}).exceptionally(outFuture::completeExceptionally);
-				}
-				return v;
-			});
-			agg.insert(cb.get());
-		});
-
-		pipeFuture.thenRun(() -> {
-			if(busyCtr.decrementAndGet() == 0)
-				outFuture.complete(null);
+			IndexedMatrixValue val = cb.get();
+			MatrixIndexes key = new MatrixIndexes(val.getIndexes());
+			Aggregator agg = aggregators.computeIfAbsent(key, k -> new Aggregator(reduce, emitCount));
+			IndexedMatrixValue done = agg.insert(val);
+			if(done != null) {
+				aggregators.remove(key, agg);
+				qOut.enqueue(done);
+			}
 		});
 
 		qIn.start();
-		return outFuture.thenRun(qOut::closeInput);
+		return pipeFuture.thenRun(qOut::closeInput).exceptionally(err -> {
+			qOut.propagateFailure(DMLRuntimeException.of(err));
+			return null;
+		});
 	}
 
 	private static class Aggregator {
-		private final long _streamId;
 		private final BiFunction<IndexedMatrixValue, IndexedMatrixValue, IndexedMatrixValue> _aggFn;
 		private final int _numTiles;
-		private final CompletableFuture<IndexedMatrixValue> _future;
-		private LinkedList<BlockKey> _availableIntermediates;
-		private int _blockId;
-		private int _processed;
-
+		private IndexedMatrixValue _acc;
+		private int _count;
 
 		public Aggregator(BiFunction<IndexedMatrixValue, IndexedMatrixValue, IndexedMatrixValue> aggFn, int numTiles) {
-			_streamId = CachingStream._streamSeq.getNextID();
-			_blockId = 0;
 			_aggFn = aggFn;
 			_numTiles = numTiles;
-			_future = new CompletableFuture<>();
-			_availableIntermediates = new LinkedList<>();
-			_processed = 0;
 		}
 
-		public CompletableFuture<IndexedMatrixValue> getFuture() {
-			return _future;
-		}
-
-		public void insert(IndexedMatrixValue imv) {
-			IndexedMatrixValue v = null;
-			CompletableFuture<List<BlockEntry>> future = null;
-			boolean finished = false;
-			synchronized(this) {
-				_processed++;
-				if(_processed == _numTiles * 2 - 1) {
-					// Then we are done
-					finished = true;
-				}
-				else {
-					if(!_availableIntermediates.isEmpty()) {
-						List<BlockKey> sel = new ArrayList<>(1);
-						List<BlockEntry> entries = OOCCacheManager.getCache().tryRequestAnyOf(_availableIntermediates, 1, sel);
-
-						if(entries == null) {
-							BlockEntry entry = OOCCacheManager.getCache()
-								.putAndPin(new BlockKey(_streamId, _blockId++), imv,
-									((MatrixBlock) imv.getValue()).getExactSerializedSize());
-							entry.addRetainHint(10);
-							future = OOCCacheManager.getCache()
-								.request(List.of(entry.getKey(), _availableIntermediates.removeFirst()));
-							OOCCacheManager.getCache().unpin(entry);
-						}
-						else {
-							v = (IndexedMatrixValue)entries.get(0).getData();
-							_availableIntermediates.remove(sel.get(0));
-							OOCCacheManager.getCache().forget(sel.get(0));
-							if(v == null)
-								throw new IllegalStateException();
-						}
-					}
-					else {
-						BlockEntry entry = OOCCacheManager.getCache()
-							.putAndPin(new BlockKey(_streamId, _blockId++), imv,
-								((MatrixBlock) imv.getValue()).getExactSerializedSize());
-						entry.addRetainHint(10);
-						OOCCacheManager.getCache().unpin(entry);
-						_availableIntermediates.add(entry.getKey());
-						return;
-					}
-				}
+		public synchronized IndexedMatrixValue insert(IndexedMatrixValue imv) {
+			_acc = _acc == null ? imv.copyValue() : _aggFn.apply(_acc, imv);
+			_count++;
+			if(_count == _numTiles) {
+				IndexedMatrixValue out = _acc;
+				_acc = null;
+				return out;
 			}
-
-			if(finished) {
-				_availableIntermediates = null;
-				_future.complete(imv);
-				return;
-			}
-
-			if(v != null) {
-				imv = _aggFn.apply(v, imv);
-				insert(imv);
-				return;
-			}
-
-			future.thenApply(l -> {
-				IndexedMatrixValue agg = _aggFn.apply((IndexedMatrixValue)l.get(0).getData(),
-					(IndexedMatrixValue)l.get(1).getData());
-				OOCCacheManager.getCache().forget(l.get(0).getKey());
-				OOCCacheManager.getCache().forget(l.get(1).getKey());
-				insert(agg);
-				return null;
-			});
+			return null;
 		}
 	}
 

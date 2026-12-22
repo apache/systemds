@@ -19,7 +19,6 @@
 
 package org.apache.sysds.runtime.ooc.store;
 
-import org.apache.sysds.runtime.instructions.ooc.CachingStream;
 import org.apache.sysds.runtime.ooc.cache.BlockEntry;
 import org.apache.sysds.runtime.ooc.cache.BlockKey;
 import org.apache.sysds.runtime.ooc.cache.OOCCache;
@@ -52,11 +51,11 @@ public final class StateTable<T extends SpillableObject> implements AutoCloseabl
 	private volatile boolean _closed;
 
 	public StateTable() {
-		this(OOCCacheManager.getGlobalCache(), CachingStream._streamSeq.getNextID());
+		this(OOCCacheManager.getGlobalCache(), OOCCacheManager.nextStreamId());
 	}
 
 	public StateTable(int numSlots) {
-		this(OOCCacheManager.getGlobalCache(), CachingStream._streamSeq.getNextID(), numSlots);
+		this(OOCCacheManager.getGlobalCache(), OOCCacheManager.nextStreamId(), numSlots);
 	}
 
 	public StateTable(OOCCache cache, long streamId) {

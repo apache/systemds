@@ -31,6 +31,7 @@ import org.apache.sysds.runtime.matrix.data.MatrixBlock;
 import org.apache.sysds.runtime.matrix.data.MatrixIndexes;
 import org.apache.sysds.runtime.matrix.operators.Operator;
 import org.apache.sysds.runtime.matrix.operators.ReorgOperator;
+import org.apache.sysds.runtime.ooc.store.MaterializedStoreStreamable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -104,9 +105,10 @@ public class AppendOOCInstruction extends BinaryOOCInstruction {
 		OOCStream<IndexedMatrixValue> lastCol = split1.get(1);
 		OOCStream<IndexedMatrixValue> firstCol = split2.get(0);
 
-		CachingStream firstColCache = new CachingStream(firstCol);
+		MaterializedStoreStreamable firstColCache = new MaterializedStoreStreamable(firstCol, null);
 		OOCStream<IndexedMatrixValue> firstColForCritical = firstColCache.getReadStream();
 		OOCStream<IndexedMatrixValue> firstColForTail = firstColCache.getReadStream();
+		firstColCache.scheduleMaterializedStoreDeletion();
 
 		SubscribableTaskQueue<IndexedMatrixValue> out = new SubscribableTaskQueue<>();
 		Function<IndexedMatrixValue, MatrixIndexes> rowKey = imv -> new MatrixIndexes(imv.getIndexes().getRowIndex(), 1);
@@ -131,7 +133,7 @@ public class AppendOOCInstruction extends BinaryOOCInstruction {
 		OOCStream<IndexedMatrixValue> sec = null;
 		for(int i=0; i<cblk2-1; i++){
 			out = new SubscribableTaskQueue<>();
-			CachingStream secCachingStream = new CachingStream(split2.get(i+1));
+			MaterializedStoreStreamable secCachingStream = new MaterializedStoreStreamable(split2.get(i+1), null);
 			sec = secCachingStream.getReadStream();
 
 			int finalI = i;
@@ -146,6 +148,7 @@ public class AppendOOCInstruction extends BinaryOOCInstruction {
 			}, rowKey);
 
 			fst = secCachingStream.getReadStream();
+			secCachingStream.scheduleMaterializedStoreDeletion();
 			outStreams.add(out);
 		}
 

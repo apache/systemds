@@ -24,7 +24,6 @@ import org.apache.sysds.runtime.data.SparseBlockCOO;
 import org.apache.sysds.runtime.data.SparseBlockCSR;
 import org.apache.sysds.runtime.instructions.spark.data.IndexedMatrixValue;
 import org.apache.sysds.runtime.matrix.data.MatrixBlock;
-import org.apache.sysds.runtime.ooc.cache.packed.PackedBlock;
 import org.apache.sysds.runtime.ooc.cache.packed.ReblockStagingPack;
 import org.apache.sysds.runtime.ooc.cache.packed.StagingPack;
 import org.apache.sysds.runtime.ooc.data.DenseVectorPartition;
@@ -38,7 +37,6 @@ import java.io.IOException;
 
 public final class SpillableObjectRegistry {
 	private static final byte INDEXED_MATRIX_VALUE = 1;
-	private static final byte PACKED_BLOCK = 2;
 	private static final byte REBLOCK_STAGING = 3;
 	private static final byte SUBDIVISION_STAGING = 6;
 	private static final byte PACKED_INDEXED_MATRIX_VALUE = 8;
@@ -119,11 +117,6 @@ public final class SpillableObjectRegistry {
 				pack.read(in);
 				return pack;
 			}
-			case PACKED_BLOCK: {
-				PackedBlock packed = new PackedBlock();
-				packed.read(in);
-				return packed;
-			}
 			case DENSE_VECTOR_PARTITION: {
 				DenseVectorPartition part = new DenseVectorPartition();
 				part.read(in);
@@ -150,8 +143,6 @@ public final class SpillableObjectRegistry {
 			return INDEXED_MATRIX_VALUE;
 		if(obj instanceof ReblockStagingPack)
 			return REBLOCK_STAGING;
-		if(obj instanceof PackedBlock)
-			return PACKED_BLOCK;
 		if(obj instanceof DenseVectorPartition)
 			return DENSE_VECTOR_PARTITION;
 		if(obj instanceof PartialMatrixBlock)

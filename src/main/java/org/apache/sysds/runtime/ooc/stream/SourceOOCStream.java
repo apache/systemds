@@ -24,7 +24,6 @@ import org.apache.sysds.runtime.instructions.ooc.OOCInstruction;
 import org.apache.sysds.runtime.instructions.ooc.OOCStream;
 import org.apache.sysds.runtime.instructions.ooc.SubscribableTaskQueue;
 import org.apache.sysds.runtime.instructions.spark.data.IndexedMatrixValue;
-import org.apache.sysds.runtime.ooc.cache.OOCCacheManager;
 import org.apache.sysds.runtime.ooc.cache.io.OOCIOHandler;
 import org.apache.sysds.runtime.matrix.data.MatrixIndexes;
 
@@ -80,7 +79,7 @@ public class SourceOOCStream extends SubscribableTaskQueue<IndexedMatrixValue> {
 		if(limit <= 0)
 			return;
 		long parkNanos = BACKPRESSURE_PARK_NANOS;
-		while(!OOCCacheManager.canClaimMemory()) {
+		while(OOCInstruction.getComputeInFlight() > limit) {
 			LockSupport.parkNanos(parkNanos);
 			if (Thread.interrupted())
 				throw new DMLRuntimeException(new InterruptedException());

@@ -23,7 +23,6 @@ import java.util.function.Consumer;
 
 import org.apache.sysds.runtime.DMLRuntimeException;
 import org.apache.sysds.runtime.controlprogram.caching.CacheableData;
-import org.apache.sysds.runtime.instructions.ooc.CachingStream;
 import org.apache.sysds.runtime.instructions.ooc.OOCStream;
 import org.apache.sysds.runtime.meta.DataCharacteristics;
 import org.apache.sysds.runtime.ooc.cache.io.SpillableObject;
@@ -151,16 +150,6 @@ public final class StoreBackedStream<T extends SpillableObject> implements OOCSt
 	@Override
 	public OOCStream<T> getWriteStream() {
 		throw new UnsupportedOperationException("A store-backed stream has no write stream");
-	}
-
-	@Override
-	public boolean hasStreamCache() {
-		return false;
-	}
-
-	@Override
-	public CachingStream getStreamCache() {
-		return null;
 	}
 
 	@Override

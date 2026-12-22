@@ -28,10 +28,6 @@ public interface OOCStreamable<T> {
 
 	OOCStream<T> getWriteStream();
 
-	boolean hasStreamCache();
-
-	CachingStream getStreamCache();
-
 	default boolean hasMaterializedStore() {
 		return false;
 	}

@@ -24,7 +24,6 @@ import java.util.function.Consumer;
 
 import org.apache.sysds.runtime.DMLRuntimeException;
 import org.apache.sysds.runtime.controlprogram.caching.CacheableData;
-import org.apache.sysds.runtime.instructions.ooc.CachingStream;
 import org.apache.sysds.runtime.instructions.ooc.OOCStream;
 import org.apache.sysds.runtime.instructions.ooc.OOCStreamable;
 import org.apache.sysds.runtime.instructions.ooc.SubscribableTaskQueue;
@@ -266,16 +265,6 @@ public final class MaterializedStoreStreamable implements OOCStreamable<IndexedM
 	@Override
 	public OOCStream<IndexedMatrixValue> getWriteStream() {
 		throw new UnsupportedOperationException("Materialized streams are read-only.");
-	}
-
-	@Override
-	public boolean hasStreamCache() {
-		return false;
-	}
-
-	@Override
-	public CachingStream getStreamCache() {
-		return null;
 	}
 
 	@Override

@@ -35,6 +35,7 @@ import org.apache.sysds.runtime.matrix.operators.BinaryOperator;
 import org.apache.sysds.runtime.matrix.operators.RightScalarOperator;
 import org.apache.sysds.runtime.matrix.operators.QuaternaryOperator;
 import org.apache.sysds.runtime.meta.DataCharacteristics;
+import org.apache.sysds.runtime.ooc.store.MaterializedStoreStreamable;
 
 import java.util.function.Function;
 
@@ -57,9 +58,12 @@ public class WDivMMOOCInstruction extends QuaternaryOOCInstruction {
 		QuaternaryOperator qop = ((QuaternaryOperator) _optr);
 		final WDivMMType wt = qop.wtype3;
 
-		CachingStream X = new CachingStream(ec.getMatrixObject(input1).getStreamHandle());
-		CachingStream U = new CachingStream(ec.getMatrixObject(input2).getStreamHandle());
-		CachingStream V = new CachingStream(ec.getMatrixObject(input3).getStreamHandle());
+		MaterializedStoreStreamable X = new MaterializedStoreStreamable(ec.getMatrixObject(input1).getStreamHandle(),
+			ec.getMatrixObject(input1));
+		MaterializedStoreStreamable U = new MaterializedStoreStreamable(ec.getMatrixObject(input2).getStreamHandle(),
+			ec.getMatrixObject(input2));
+		MaterializedStoreStreamable V = new MaterializedStoreStreamable(ec.getMatrixObject(input3).getStreamHandle(),
+			ec.getMatrixObject(input3));
 
 		boolean basic = wt.isBasic();
 		boolean left = wt.isLeft();
@@ -75,6 +79,9 @@ public class WDivMMOOCInstruction extends QuaternaryOOCInstruction {
 
 		if(basic) {
 			out = elemMultOOC(X.getReadStream(), mmt);
+			X.scheduleMaterializedStoreDeletion();
+			U.scheduleMaterializedStoreDeletion();
+			V.scheduleMaterializedStoreDeletion();
 			ec.getMatrixObject(output).setStreamHandle(out);
 			return;
 		}
@@ -84,8 +91,10 @@ public class WDivMMOOCInstruction extends QuaternaryOOCInstruction {
 				inter = elemDivOOC(X.getReadStream(), elemPlusOOC(mmt, eps));
 			}
 			else {
-				CachingStream W = new CachingStream(ec.getMatrixObject(input4).getStreamHandle());
+				MaterializedStoreStreamable W = new MaterializedStoreStreamable(
+					ec.getMatrixObject(input4).getStreamHandle(), ec.getMatrixObject(input4));
 				inter = elemMultOOC(X.getReadStream(), elemMinusOOC(mmt, W.getReadStream()));
+				W.scheduleMaterializedStoreDeletion();
 			}
 		}
 		else {
@@ -106,6 +115,9 @@ public class WDivMMOOCInstruction extends QuaternaryOOCInstruction {
 			out = matMultOOC(inter, V.getReadStream(), X.getDataCharacteristics(), V.getDataCharacteristics(),
 				false, false);
 
+		X.scheduleMaterializedStoreDeletion();
+		U.scheduleMaterializedStoreDeletion();
+		V.scheduleMaterializedStoreDeletion();
 		ec.getMatrixObject(output).setStreamHandle(out);
 	}
 

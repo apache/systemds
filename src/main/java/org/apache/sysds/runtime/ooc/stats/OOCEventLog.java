@@ -19,17 +19,20 @@
 
 package org.apache.sysds.runtime.ooc.stats;
 
-import org.apache.sysds.api.DMLScript;
-
-import java.util.Map;
-import java.util.Set;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
+import org.apache.sysds.api.DMLScript;
+
 public class OOCEventLog {
+	private static final Log LOG = LogFactory.getLog(OOCEventLog.class.getName());
 	private static final AtomicInteger _callerCtr = new AtomicInteger(0);
 	private static final ConcurrentHashMap<Integer, String> _callerNames = new ConcurrentHashMap<>();
-	private static final ConcurrentHashMap<String, Object> _runSettings = new ConcurrentHashMap<>();
 
 	private static final AtomicInteger _logCtr = new AtomicInteger(0);
 	private static EventType[] _eventTypes;
@@ -40,7 +43,7 @@ public class OOCEventLog {
 	private static long[] _data;
 
 	public static void setup(int maxNumEvents) {
-		_eventTypes = DMLScript.OOC_LOG_EVENTS ? new  EventType[maxNumEvents] : null;
+		_eventTypes = DMLScript.OOC_LOG_EVENTS ? new EventType[maxNumEvents] : null;
 		_startTimestamps = DMLScript.OOC_LOG_EVENTS ? new long[maxNumEvents] : null;
 		_endTimestamps = DMLScript.OOC_LOG_EVENTS ? new long[maxNumEvents] : null;
 		_callerIds = DMLScript.OOC_LOG_EVENTS ? new int[maxNumEvents] : null;
@@ -49,12 +52,16 @@ public class OOCEventLog {
 	}
 
 	public static int registerCaller(String callerName) {
+		if(!DMLScript.OOC_LOG_EVENTS)
+			return 0;
 		int callerId = _callerCtr.incrementAndGet();
 		_callerNames.put(callerId, callerName);
 		return callerId;
 	}
 
 	public static void onComputeEvent(int callerId, long startTimestamp, long endTimestamp) {
+		if(_eventTypes == null)
+			return;
 		int idx = _logCtr.getAndIncrement();
 		if(idx >= _eventTypes.length)
 			return;
@@ -66,6 +73,8 @@ public class OOCEventLog {
 	}
 
 	public static void onDiskWriteEvent(int callerId, long startTimestamp, long endTimestamp, long size) {
+		if(_eventTypes == null)
+			return;
 		int idx = _logCtr.getAndIncrement();
 		if(idx >= _eventTypes.length)
 			return;
@@ -78,6 +87,8 @@ public class OOCEventLog {
 	}
 
 	public static void onDiskReadEvent(int callerId, long startTimestamp, long endTimestamp, long size) {
+		if(_eventTypes == null)
+			return;
 		int idx = _logCtr.getAndIncrement();
 		if(idx >= _eventTypes.length)
 			return;
@@ -87,31 +98,6 @@ public class OOCEventLog {
 		_callerIds[idx] = callerId;
 		_threadIds[idx] = Thread.currentThread().getId();
 		_data[idx] = size;
-	}
-
-	public static void onCacheSizeChangedEvent(int callerId, long timestamp, long cacheSize, long bytesToEvict,
-		long pinnedBytes, long readingReservedBytes) {
-		int idx = _logCtr.getAndAdd(2);
-		if(idx + 1 >= _eventTypes.length)
-			return;
-		_eventTypes[idx] = EventType.CACHESIZE_CHANGE;
-		_startTimestamps[idx] = timestamp;
-		_endTimestamps[idx] = bytesToEvict;
-		_callerIds[idx] = callerId;
-		_threadIds[idx] = Thread.currentThread().getId();
-		_data[idx] = cacheSize;
-
-		int idxCont = idx + 1;
-		_eventTypes[idxCont] = EventType.CACHESIZE_CHANGE_CONT;
-		_startTimestamps[idxCont] = timestamp;
-		_endTimestamps[idxCont] = pinnedBytes;
-		_callerIds[idxCont] = callerId;
-		_threadIds[idxCont] = Thread.currentThread().getId();
-		_data[idxCont] = readingReservedBytes;
-	}
-
-	public static void putRunSetting(String setting, Object data) {
-		_runSettings.put(setting, data);
 	}
 
 	public static String getComputeEventsCSV() {
@@ -126,46 +112,15 @@ public class OOCEventLog {
 		return getFilteredCSV("ThreadID,CallerID,StartNanos,EndNanos,NumBytes\n", EventType.DISK_WRITE, true);
 	}
 
-	public static String getCacheSizeEventsCSV() {
-		StringBuilder sb = new StringBuilder();
-		sb.append("ThreadID,CallerID,Timestamp,ScheduledEvictionSize,CacheSize,PinnedSize,ReadReservedSize\n");
-
-		int maxIdx = Math.min(_logCtr.get(), _eventTypes.length);
-		for (int i = 0; i < maxIdx; i++) {
-			if (_eventTypes[i] != EventType.CACHESIZE_CHANGE)
-				continue;
-			long pinnedSize = 0;
-			long readReservedSize = 0;
-			if(i + 1 < maxIdx && _eventTypes[i + 1] == EventType.CACHESIZE_CHANGE_CONT) {
-				pinnedSize = _endTimestamps[i + 1];
-				readReservedSize = _data[i + 1];
-			}
-			sb.append(_threadIds[i]);
-			sb.append(',');
-			sb.append(_callerNames.get(_callerIds[i]));
-			sb.append(',');
-			sb.append(_startTimestamps[i]);
-			sb.append(',');
-			sb.append(_endTimestamps[i]);
-			sb.append(',');
-			sb.append(_data[i]);
-			sb.append(',');
-			sb.append(pinnedSize);
-			sb.append(',');
-			sb.append(readReservedSize);
-			sb.append('\n');
-		}
-
-		return sb.toString();
-	}
-
 	private static String getFilteredCSV(String header, EventType filter, boolean data) {
 		StringBuilder sb = new StringBuilder();
 		sb.append(header);
+		if(_eventTypes == null)
+			return sb.toString();
 
 		int maxIdx = Math.min(_logCtr.get(), _eventTypes.length);
-		for (int i = 0; i < maxIdx; i++) {
-			if (_eventTypes[i] != filter)
+		for(int i = 0; i < maxIdx; i++) {
+			if(_eventTypes[i] != filter)
 				continue;
 			sb.append(_threadIds[i]);
 			sb.append(',');
@@ -174,7 +129,7 @@ public class OOCEventLog {
 			sb.append(_startTimestamps[i]);
 			sb.append(',');
 			sb.append(_endTimestamps[i]);
-			if (data) {
+			if(data) {
 				sb.append(',');
 				sb.append(_data[i]);
 			}
@@ -184,43 +139,30 @@ public class OOCEventLog {
 		return sb.toString();
 	}
 
-	public static String getRunSettingsCSV() {
-		StringBuilder sb = new StringBuilder();
-		Set<Map.Entry<String, Object>> entrySet = _runSettings.entrySet();
-
-		int ctr = 0;
-		for (Map.Entry<String, Object> entry : entrySet) {
-			sb.append(entry.getKey());
-			ctr++;
-			if (ctr >= entrySet.size())
-				sb.append('\n');
-			else
-				sb.append(',');
+	public static void writeAndClear() {
+		if(!DMLScript.OOC_LOG_EVENTS)
+			return;
+		try {
+			Files.writeString(Path.of(DMLScript.OOC_LOG_PATH, "ComputeEventLog.csv"), getComputeEventsCSV());
+			Files.writeString(Path.of(DMLScript.OOC_LOG_PATH, "DiskReadEventLog.csv"), getDiskReadEventsCSV());
+			Files.writeString(Path.of(DMLScript.OOC_LOG_PATH, "DiskWriteEventLog.csv"), getDiskWriteEventsCSV());
+			LOG.info("Event logs written to: " + DMLScript.OOC_LOG_PATH);
 		}
-
-		ctr = 0;
-		for (Map.Entry<String, Object> entry : _runSettings.entrySet()) {
-			sb.append(entry.getValue());
-			ctr++;
-			if (ctr < entrySet.size())
-				sb.append(',');
+		catch(IOException e) {
+			LOG.error("Could not write event logs: " + e.getMessage(), e);
 		}
-
-		return sb.toString();
+		clear();
 	}
 
 	public static void clear() {
 		_callerCtr.set(0);
 		_logCtr.set(0);
 		_callerNames.clear();
-		_runSettings.clear();
 	}
 
 	public enum EventType {
 		COMPUTE,
 		DISK_WRITE,
-		DISK_READ,
-		CACHESIZE_CHANGE,
-		CACHESIZE_CHANGE_CONT
+		DISK_READ
 	}
 }

@@ -40,6 +40,7 @@ import org.apache.sysds.runtime.matrix.operators.AggregateOperator;
 import org.apache.sysds.runtime.matrix.operators.BinaryOperator;
 import org.apache.sysds.runtime.matrix.operators.Operator;
 import org.apache.sysds.runtime.matrix.operators.RightScalarOperator;
+import org.apache.sysds.runtime.ooc.store.MaterializedStoreStreamable;
 
 public class MapMMChainOOCInstruction extends ComputationOOCInstruction {
 	private final ChainType _type;
@@ -81,8 +82,9 @@ public class MapMMChainOOCInstruction extends ComputationOOCInstruction {
 		ec.getMatrixObject(output).setStreamHandle(qOut);
 
 		OOCStreamable<IndexedMatrixValue> xStreamable = min.getStreamable();
-		boolean createdCache = !xStreamable.hasStreamCache();
-		CachingStream xCache = createdCache ? new CachingStream(min.getStreamHandle()) : xStreamable.getStreamCache();
+		boolean createdCache = !xStreamable.hasMaterializedStore();
+		OOCStreamable<IndexedMatrixValue> xCache = createdCache ?
+			new MaterializedStoreStreamable(min.getStreamHandle(), min) : xStreamable;
 
 		long numRowBlocksL = min.getDataCharacteristics().getNumRowBlocks();
 		long numColBlocksL = min.getDataCharacteristics().getNumColBlocks();
@@ -197,11 +199,8 @@ public class MapMMChainOOCInstruction extends ComputationOOCInstruction {
 			return left;
 		}, numRowBlocks);
 
-		final boolean deleteXCache = createdCache;
-		outFuture.whenComplete((res, err) -> {
-			if(deleteXCache)
-				xCache.scheduleDeletion();
-		});
+		if(createdCache)
+			xCache.scheduleMaterializedStoreDeletion();
 
 		if(mapXvFuture != null) {
 			mapXvFuture.exceptionally(err -> {

@@ -26,7 +26,6 @@ import java.util.concurrent.atomic.AtomicIntegerArray;
 
 import org.apache.sysds.lops.MMTSJ.MMTSJType;
 import org.apache.sysds.runtime.DMLRuntimeException;
-import org.apache.sysds.runtime.instructions.ooc.CachingStream;
 import org.apache.sysds.runtime.instructions.ooc.OOCStream;
 import org.apache.sysds.runtime.instructions.ooc.OOCStreamable;
 import org.apache.sysds.runtime.instructions.ooc.SubscribableTaskQueue;
@@ -125,7 +124,7 @@ public final class TSMMOOCPrimitive extends OOCPrimitive {
 		_tilesSeen = new AtomicIntegerArray(_groups);
 		_tilesArrived = new AtomicIntegerArray(_groups * _width);
 		_groupsScheduled = new AtomicIntegerArray(_groups);
-		_accumulators = new StateTable<>(OOCCacheManager.getGlobalCache(), CachingStream._streamSeq.getNextID());
+		_accumulators = new StateTable<>(OOCCacheManager.getGlobalCache(), OOCCacheManager.nextStreamId());
 		long accumulatorPriorityOffset = (long) _width * _width;
 		_accumulators.addEvictionPolicy(slot -> slot - accumulatorPriorityOffset);
 		_outputStream = _output.getWriteStream();

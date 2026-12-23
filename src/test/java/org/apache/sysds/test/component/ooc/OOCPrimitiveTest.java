@@ -33,7 +33,6 @@ import org.apache.sysds.lops.MMTSJ.MMTSJType;
 import org.apache.sysds.runtime.controlprogram.caching.MatrixObject;
 import org.apache.sysds.runtime.functionobjects.Multiply;
 import org.apache.sysds.runtime.functionobjects.Plus;
-import org.apache.sysds.runtime.instructions.ooc.CachingStream;
 import org.apache.sysds.runtime.instructions.ooc.OOCStream;
 import org.apache.sysds.runtime.instructions.ooc.OOCStreamable;
 import org.apache.sysds.runtime.instructions.ooc.SubscribableTaskQueue;
@@ -61,21 +60,6 @@ import org.junit.Assert;
 import org.junit.Test;
 
 public class OOCPrimitiveTest {
-	@Test
-	public void testRetainForgottenCacheCallback() {
-		OOCCacheManager.reset();
-		try(OOCStream.QueueCallback<IndexedMatrixValue> callback = OOCCacheManager.putAndPin(1, 1,
-			new IndexedMatrixValue(new MatrixIndexes(1, 1), new MatrixBlock(1, 1, 7d)))) {
-			OOCCacheManager.forget(1, 1);
-			try(OOCStream.QueueCallback<IndexedMatrixValue> retained = callback.keepOpen()) {
-				Assert.assertEquals(7, retained.get().getValue().get(0, 0), 0);
-			}
-		}
-		finally {
-			OOCCacheManager.reset();
-		}
-	}
-
 	@Test
 	public void testGraphPatternsAndExecution() {
 		TestPrimitive source = new TestPrimitive(List.of());
@@ -111,11 +95,8 @@ public class OOCPrimitiveTest {
 			SubscribableTaskQueue<IndexedMatrixValue> source = new SubscribableTaskQueue<>();
 			source.setData(new MatrixObject(ValueType.FP64, "/dev/null",
 				new MetaDataFormat(new MatrixCharacteristics(0, 0, 1), FileFormat.BINARY)));
-			CachingStream cached = new CachingStream(source);
 			source.closeInput();
-			MaterializingTestPrimitive sink = new MaterializingTestPrimitive(cached);
-			cached.getReadStream().setSubscriber(OOCStream.QueueCallback::close);
-			cached.scheduleDeletion();
+			MaterializingTestPrimitive sink = new MaterializingTestPrimitive(source);
 
 			sink.start();
 
@@ -341,7 +322,7 @@ public class OOCPrimitiveTest {
 		for(SubscribableTaskQueue<IndexedMatrixValue> stream : List.of(first, second, third, output))
 			stream.setData(new MatrixObject(ValueType.FP64, "/dev/null",
 				new MetaDataFormat(new MatrixCharacteristics(1, 2, 1), FileFormat.BINARY)));
-		CachingStream cachedSecond = new CachingStream(second);
+		MaterializedStoreStreamable cachedSecond = new MaterializedStoreStreamable(second, second.getData());
 		first.enqueue(new IndexedMatrixValue(new MatrixIndexes(1, 1), new MatrixBlock(1, 1, 10d)));
 		first.enqueue(new IndexedMatrixValue(new MatrixIndexes(1, 2), new MatrixBlock(1, 1, 20d)));
 		second.enqueue(new IndexedMatrixValue(new MatrixIndexes(1, 2), new MatrixBlock(1, 1, 2d)));
@@ -366,7 +347,7 @@ public class OOCPrimitiveTest {
 				values.put(current.get().getIndexes().getColumnIndex(), current.get().getValue().get(0, 0));
 			}
 		Assert.assertEquals(Map.of(1L, 10020d, 2L, 20040d), values);
-		cachedSecond.scheduleDeletion();
+		cachedSecond.scheduleMaterializedStoreDeletion();
 	}
 
 	@Test
@@ -379,7 +360,7 @@ public class OOCPrimitiveTest {
 		for(SubscribableTaskQueue<IndexedMatrixValue> stream : List.of(left, right, joined, addends, output))
 			stream.setData(new MatrixObject(ValueType.FP64, "/dev/null",
 				new MetaDataFormat(new MatrixCharacteristics(1, 2, 1), FileFormat.BINARY)));
-		CachingStream cachedLeft = new CachingStream(left);
+		MaterializedStoreStreamable cachedLeft = new MaterializedStoreStreamable(left, left.getData());
 		left.enqueue(new IndexedMatrixValue(new MatrixIndexes(1, 1), new MatrixBlock(1, 1, 10d)));
 		left.enqueue(new IndexedMatrixValue(new MatrixIndexes(1, 2), new MatrixBlock(1, 1, 20d)));
 		right.enqueue(new IndexedMatrixValue(new MatrixIndexes(1, 2), new MatrixBlock(1, 1, 2d)));
@@ -402,7 +383,7 @@ public class OOCPrimitiveTest {
 				values.put(current.get().getIndexes().getColumnIndex(), current.get().getValue().get(0, 0));
 			}
 		Assert.assertEquals(Map.of(1L, 111.0, 2L, 222.0), values);
-		cachedLeft.scheduleDeletion();
+		cachedLeft.scheduleMaterializedStoreDeletion();
 	}
 
 	private static final class MaterializingTestPrimitive extends OOCPrimitive {

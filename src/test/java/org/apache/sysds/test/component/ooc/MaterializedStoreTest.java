@@ -27,11 +27,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.sysds.runtime.DMLRuntimeException;
-import org.apache.sysds.runtime.instructions.ooc.CachingStream;
 import org.apache.sysds.runtime.instructions.ooc.OOCStream;
 import org.apache.sysds.runtime.instructions.spark.data.IndexedMatrixValue;
 import org.apache.sysds.runtime.matrix.data.MatrixBlock;
 import org.apache.sysds.runtime.matrix.data.MatrixIndexes;
+import org.apache.sysds.runtime.ooc.cache.OOCCacheManager;
 import org.apache.sysds.runtime.ooc.cache.OOCCacheImpl;
 import org.apache.sysds.runtime.ooc.memory.GlobalMemoryBroker;
 import org.apache.sysds.runtime.ooc.memory.InMemoryQueueCallback;
@@ -72,7 +72,7 @@ public class MaterializedStoreTest {
 		_materializerAllowance.setTargetMemory(MEMORY_LIMIT);
 		_readerAllowance.setTargetMemory(MEMORY_LIMIT);
 		_cache = new OOCCacheImpl(new OOCCacheTestUtils.RecordingOOCIOHandler(), MEMORY_LIMIT, MEMORY_LIMIT);
-		_store = new MaterializedStore<>(_cache, CachingStream._streamSeq.getNextID());
+		_store = new MaterializedStore<>(_cache, OOCCacheManager.nextStreamId());
 	}
 
 	@After
@@ -147,7 +147,7 @@ public class MaterializedStoreTest {
 	@Test
 	public void testLateMaterializedReader() throws Exception {
 		MaterializedStore<IndexedMatrixValue> store = new MaterializedStore<>(_cache,
-			CachingStream._streamSeq.getNextID(), 1, 1);
+			OOCCacheManager.nextStreamId(), 1, 1);
 		IndexedMaterializedStoreReader<IndexedMatrixValue> live = store
 			.openLiveIndexedReader(new CountingLiveness(1, 1));
 		OOCStreamMaterializer materializer = new OOCStreamMaterializer(store, indexes -> 0, _materializerAllowance);
@@ -370,7 +370,7 @@ public class MaterializedStoreTest {
 		Assert.assertEquals(1, failures.get());
 
 		_store.close();
-		_store = new MaterializedStore<>(_cache, CachingStream._streamSeq.getNextID());
+		_store = new MaterializedStore<>(_cache, OOCCacheManager.nextStreamId());
 		_store.close();
 		materializer = new OOCStreamMaterializer(_store, indexes -> (int) indexes.getRowIndex() - 1,
 			_materializerAllowance);

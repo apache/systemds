@@ -26,7 +26,6 @@ import org.apache.sysds.runtime.io.MatrixWriter;
 import org.apache.sysds.runtime.io.MatrixWriterFactory;
 import org.apache.sysds.runtime.matrix.data.MatrixBlock;
 import org.apache.sysds.runtime.meta.MatrixCharacteristics;
-import org.apache.sysds.runtime.ooc.cache.OOCCacheManager;
 import org.apache.sysds.runtime.util.DataConverter;
 import org.apache.sysds.runtime.util.HDFSTool;
 import org.apache.sysds.test.AutomatedTestBase;
@@ -113,7 +112,6 @@ public class JoinAccessPatternTest extends AutomatedTestBase {
 			X_mb = null;
 			Y_mb = null;
 
-			OOCCacheManager.getCache().updateLimits(50000000, 100000000);
 			runTest(true, false, null, -1);
 
 			//check tsmm OOC

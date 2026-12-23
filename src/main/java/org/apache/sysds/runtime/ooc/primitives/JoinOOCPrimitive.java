@@ -26,7 +26,6 @@ import java.util.function.ToIntFunction;
 import java.util.function.ToLongFunction;
 
 import org.apache.sysds.runtime.DMLRuntimeException;
-import org.apache.sysds.runtime.instructions.ooc.CachingStream;
 import org.apache.sysds.runtime.instructions.ooc.OOCStream;
 import org.apache.sysds.runtime.instructions.ooc.OOCStreamable;
 import org.apache.sysds.runtime.instructions.ooc.SubscribableTaskQueue;
@@ -89,7 +88,7 @@ public class JoinOOCPrimitive<L extends SpillableObject, R extends SpillableObje
 	protected void startExecution() {
 		OOCStream<L> left = getInputReadStream(0);
 		OOCStream<R> right = getInputReadStream(1);
-		_table = new StateTable<>(OOCCacheManager.getGlobalCache(), CachingStream._streamSeq.getNextID());
+		_table = new StateTable<>(OOCCacheManager.getGlobalCache(), OOCCacheManager.nextStreamId());
 		_outputStream = _output.getWriteStream();
 		OOCStream<JoinWork> matches = new SubscribableTaskQueue<>();
 

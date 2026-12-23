@@ -145,7 +145,6 @@ public class MatrixIndexingOOCInstruction extends IndexingOOCInstruction {
 				final int outBlockRows = (int) Math.ceil((double) (ix.rowSpan() + 1) / blocksize);
 				final int outBlockCols = (int) Math.ceil((double) (ix.colSpan() + 1) / blocksize);
 				final int totalBlocks = outBlockRows * outBlockCols;
-				final boolean isCached = qIn.hasStreamCache();
 				final AtomicInteger producedBlocks = new AtomicInteger(0);
 				CompletableFuture<Void> future = new CompletableFuture<>();
 
@@ -173,8 +172,7 @@ public class MatrixIndexingOOCInstruction extends IndexingOOCInstruction {
 					MatrixBlock outBlock;
 					if(rowStartLocal == 0 && rowEndLocal == block.getNumRows() - 1 && colStartLocal == 0 &&
 						colEndLocal == block.getNumColumns() - 1) {
-						// If the block is cached, we need to copy because otherwise it could lead to nullpointers
-						outBlock = isCached ? new MatrixBlock(block) : block;
+						outBlock = new MatrixBlock(block);
 					}
 					else {
 						outBlock = block.slice(rowStartLocal, rowEndLocal, colStartLocal, colEndLocal);
@@ -192,32 +190,22 @@ public class MatrixIndexingOOCInstruction extends IndexingOOCInstruction {
 
 			final BlockAligner<MatrixIndexes> aligner = new BlockAligner<>(ix, blocksize);
 			final ConcurrentHashMap<MatrixIndexes, Integer> consumptionCounts = new ConcurrentHashMap<>();
-
-			// We may need to construct our own intermediate stream to properly manage the cached items
-			boolean hasIntermediateStream = !qIn.hasStreamCache();
+			final ConcurrentHashMap<MatrixIndexes, OOCStream.QueueCallback<IndexedMatrixValue>> retainedBlocks =
+				new ConcurrentHashMap<>();
 			final CompletableFuture<Void> future = new CompletableFuture<>();
 
 			OOCStream<IndexedMatrixValue> filteredStream = filteredOOCStream(qIn, tmp -> {
 				boolean pass = !future.isDone();
-				// Pre-filter incoming blocks to avoid unnecessary task submission
 				long blockRow = tmp.getIndexes().getRowIndex() - 1;
 				long blockCol = tmp.getIndexes().getColumnIndex() - 1;
-				pass &= blockRow >= firstBlockRow && blockRow <= lastBlockRow && blockCol >= firstBlockCol &&
-					blockCol <= lastBlockCol;
-
-				if(!pass && !hasIntermediateStream)
-					qIn.getStreamCache().incrProcessingCount(tmp.getIndexes(), 1);
-				return pass;
+				return pass && blockRow >= firstBlockRow && blockRow <= lastBlockRow && blockCol >= firstBlockCol
+					&& blockCol <= lastBlockCol;
 			});
 
-			final CachingStream cachedStream = hasIntermediateStream ? new CachingStream(
-				filteredStream) : qIn.getStreamCache();
-			cachedStream.activateIndexing();
-			cachedStream.incrSubscriberCount(1); // We may require re-consumption of blocks (up to 4 times)
-			OOCStream<IndexedMatrixValue> readStream = cachedStream.getReadStream();
-
-			submitOOCTasks(readStream, tmp -> {
-				boolean completed = aligner.putNext(tmp.get().getIndexes(), tmp.get().getIndexes(), (idx, sector) -> {
+			submitOOCTasks(filteredStream, tmp -> {
+				MatrixIndexes inIdx = new MatrixIndexes(tmp.get().getIndexes());
+				retainedBlocks.put(inIdx, tmp.keepOpen());
+				boolean completed = aligner.putNext(inIdx, inIdx, (idx, sector) -> {
 					int targetBlockRow = (int) (idx.getRowIndex() - 1);
 					int targetBlockCol = (int) (idx.getColumnIndex() - 1);
 
@@ -245,34 +233,33 @@ public class MatrixIndexingOOCInstruction extends IndexingOOCInstruction {
 							if(mIdx == null)
 								continue;
 
-							try(OOCStream.QueueCallback<IndexedMatrixValue> cb = cachedStream.peekCached(mIdx)) {
-								IndexedMatrixValue mv = cb.get();
-								MatrixBlock srcBlock = (MatrixBlock) mv.getValue();
+							OOCStream.QueueCallback<IndexedMatrixValue> cb = retainedBlocks.get(mIdx);
+							IndexedMatrixValue mv = cb.get();
+							MatrixBlock srcBlock = (MatrixBlock) mv.getValue();
 
-								if(target == null)
-									target = new MatrixBlock(nRows, nCols, srcBlock.isInSparseFormat());
+							if(target == null)
+								target = new MatrixBlock(nRows, nCols, srcBlock.isInSparseFormat());
 
-								long srcBlockRowStart = (mIdx.getRowIndex() - 1) * blocksize;
-								long srcBlockColStart = (mIdx.getColumnIndex() - 1) * blocksize;
-								long sliceRowStartGlobal = Math.max(targetRowStartGlobal, srcBlockRowStart);
-								long sliceRowEndGlobal = Math.min(targetRowEndGlobal,
-									srcBlockRowStart + srcBlock.getNumRows() - 1);
-								long sliceColStartGlobal = Math.max(targetColStartGlobal, srcBlockColStart);
-								long sliceColEndGlobal = Math.min(targetColEndGlobal,
-									srcBlockColStart + srcBlock.getNumColumns() - 1);
+							long srcBlockRowStart = (mIdx.getRowIndex() - 1) * blocksize;
+							long srcBlockColStart = (mIdx.getColumnIndex() - 1) * blocksize;
+							long sliceRowStartGlobal = Math.max(targetRowStartGlobal, srcBlockRowStart);
+							long sliceRowEndGlobal = Math.min(targetRowEndGlobal,
+								srcBlockRowStart + srcBlock.getNumRows() - 1);
+							long sliceColStartGlobal = Math.max(targetColStartGlobal, srcBlockColStart);
+							long sliceColEndGlobal = Math.min(targetColEndGlobal,
+								srcBlockColStart + srcBlock.getNumColumns() - 1);
 
-								int sliceRowStart = (int) (sliceRowStartGlobal - srcBlockRowStart);
-								int sliceRowEnd = (int) (sliceRowEndGlobal - srcBlockRowStart);
-								int sliceColStart = (int) (sliceColStartGlobal - srcBlockColStart);
-								int sliceColEnd = (int) (sliceColEndGlobal - srcBlockColStart);
+							int sliceRowStart = (int) (sliceRowStartGlobal - srcBlockRowStart);
+							int sliceRowEnd = (int) (sliceRowEndGlobal - srcBlockRowStart);
+							int sliceColStart = (int) (sliceColStartGlobal - srcBlockColStart);
+							int sliceColEnd = (int) (sliceColEndGlobal - srcBlockColStart);
 
-								int targetRowOffset = (int) (sliceRowStartGlobal - targetRowStartGlobal);
-								int targetColOffset = (int) (sliceColStartGlobal - targetColStartGlobal);
+							int targetRowOffset = (int) (sliceRowStartGlobal - targetRowStartGlobal);
+							int targetColOffset = (int) (sliceColStartGlobal - targetColStartGlobal);
 
-								MatrixBlock sliced = srcBlock.slice(sliceRowStart, sliceRowEnd, sliceColStart,
-									sliceColEnd);
-								sliced.putInto(target, targetRowOffset, targetColOffset, true);
-							}
+							MatrixBlock sliced = srcBlock.slice(sliceRowStart, sliceRowEnd, sliceColStart,
+								sliceColEnd);
+							sliced.putInto(target, targetRowOffset, targetColOffset, true);
 
 							final int maxConsumptions = aligner.getNumConsumptions(mIdx);
 
@@ -285,8 +272,11 @@ public class MatrixIndexingOOCInstruction extends IndexingOOCInstruction {
 								return v;
 							});
 
-							if(con == null)
-								cachedStream.incrProcessingCount(mIdx, 1);
+							if(con == null) {
+								OOCStream.QueueCallback<IndexedMatrixValue> done = retainedBlocks.remove(mIdx);
+								if(done != null)
+									done.close();
+							}
 						}
 					}
 
@@ -296,16 +286,17 @@ public class MatrixIndexingOOCInstruction extends IndexingOOCInstruction {
 				if(completed)
 					future.complete(null);
 			}).thenRun(() -> {
+				retainedBlocks.values().forEach(OOCStream.QueueCallback::close);
+				retainedBlocks.clear();
 				aligner.close();
 				qOut.closeInput();
 			}).exceptionally(err -> {
+				retainedBlocks.values().forEach(OOCStream.QueueCallback::close);
+				retainedBlocks.clear();
 				qOut.propagateFailure(DMLRuntimeException.of(err));
 				return null;
 			});
 			qIn.start();
-
-			if(hasIntermediateStream)
-				cachedStream.scheduleDeletion(); // We can immediately delete blocks after consumption
 		}
 		else if(opcode.equalsIgnoreCase(Opcodes.LEFT_INDEX.toString())) {
 			MatrixObject mOut = ec.getMatrixObject(output);

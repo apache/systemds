@@ -41,28 +41,8 @@ public class SubscribableTaskQueue<T> extends LocalTaskQueue<OOCStream.QueueCall
 	private CacheableData<?> _cdata;
 	private volatile OOCPrimitive _primitive;
 	private volatile Consumer<QueueCallback<T>> _subscriber = null;
-	private String _watchdogId;
 
 	public SubscribableTaskQueue() {
-		if(OOCWatchdog.WATCH) {
-			_watchdogId = "STQ-" + hashCode();
-			// Capture a short context to help identify origin
-			OOCWatchdog.registerOpen(_watchdogId, "SubscribableTaskQueue@" + hashCode(), getCtxMsg(), this);
-		}
-	}
-
-	private String getCtxMsg() {
-		StackTraceElement[] st = new Exception().getStackTrace();
-		// Skip the first few frames (constructor, createWritableStream, etc.)
-		StringBuilder sb = new StringBuilder();
-		int limit = Math.min(st.length, 7);
-		for(int i = 2; i < limit; i++) {
-			sb.append(st[i].getClassName()).append(".").append(st[i].getMethodName()).append(":")
-				.append(st[i].getLineNumber());
-			if(i < limit - 1)
-				sb.append(" <- ");
-		}
-		return sb.toString();
 	}
 
 	@Override
@@ -135,8 +115,6 @@ public class SubscribableTaskQueue<T> extends LocalTaskQueue<OOCStream.QueueCall
 	@Override
 	public T dequeue() {
 		try {
-			if(OOCWatchdog.WATCH)
-				OOCWatchdog.addEvent(_watchdogId, "dequeue -- " + getCtxMsg());
 			if(_lastDequeued != null) {
 				_lastDequeued.close();
 				_lastDequeued = null;
@@ -158,8 +136,6 @@ public class SubscribableTaskQueue<T> extends LocalTaskQueue<OOCStream.QueueCall
 	@Override
 	public OOCStream.QueueCallback<T> dequeueCB() {
 		try {
-			if(OOCWatchdog.WATCH)
-				OOCWatchdog.addEvent(_watchdogId, "dequeue -- " + getCtxMsg());
 			if(_lastDequeued != null) {
 				_lastDequeued.close();
 				_lastDequeued = null;
@@ -247,9 +223,6 @@ public class SubscribableTaskQueue<T> extends LocalTaskQueue<OOCStream.QueueCall
 				s.accept(OOCStream.eos(_failure));
 				_terminalDelivered.set(true);
 			}
-
-			if(OOCWatchdog.WATCH)
-				OOCWatchdog.registerClose(_watchdogId);
 		}
 	}
 
@@ -274,16 +247,6 @@ public class SubscribableTaskQueue<T> extends LocalTaskQueue<OOCStream.QueueCall
 	@Override
 	public OOCStream<T> getWriteStream() {
 		return this;
-	}
-
-	@Override
-	public boolean hasStreamCache() {
-		return false;
-	}
-
-	@Override
-	public CachingStream getStreamCache() {
-		return null;
 	}
 
 	@Override

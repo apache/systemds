@@ -21,7 +21,6 @@ package org.apache.sysds.runtime.ooc.stream;
 
 import org.apache.sysds.runtime.DMLRuntimeException;
 import org.apache.sysds.runtime.controlprogram.caching.CacheableData;
-import org.apache.sysds.runtime.instructions.ooc.CachingStream;
 import org.apache.sysds.runtime.instructions.ooc.OOCStream;
 import org.apache.sysds.runtime.instructions.ooc.SubscribableTaskQueue;
 import org.apache.sysds.runtime.meta.DataCharacteristics;
@@ -37,7 +36,6 @@ public class MergedOOCStream<T> implements OOCStream<T> {
 	private final SubscribableTaskQueue<T> _taskQueue;
 	private final AtomicInteger _openSources;
 	private final AtomicBoolean _failed;
-	private final CachingStream _sharedCache;
 	private QueueCallback<T> _last;
 
 	public MergedOOCStream(List<OOCStream<T>> sources) {
@@ -47,7 +45,6 @@ public class MergedOOCStream<T> implements OOCStream<T> {
 		_taskQueue = new SubscribableTaskQueue<>();
 		_openSources = new AtomicInteger(sources.size());
 		_failed = new AtomicBoolean(false);
-		_sharedCache = findSharedCache(sources);
 
 		for(OOCStream<T> source : _sources) {
 			source.setSubscriber(cb -> {
@@ -103,22 +100,6 @@ public class MergedOOCStream<T> implements OOCStream<T> {
 		this(Arrays.asList(sources));
 	}
 
-	private static <T> CachingStream findSharedCache(List<OOCStream<T>> sources) {
-		CachingStream shared = null;
-		for(OOCStream<T> source : sources) {
-			if(!source.hasStreamCache())
-				return null;
-			CachingStream cache = source.getStreamCache();
-			if(cache == null)
-				return null;
-			if(shared == null)
-				shared = cache;
-			else if(shared != cache)
-				return null;
-		}
-		return shared;
-	}
-
 	@Override
 	public void enqueue(T t) {
 		throw new UnsupportedOperationException();
@@ -159,16 +140,6 @@ public class MergedOOCStream<T> implements OOCStream<T> {
 		_taskQueue.propagateFailure(re);
 		for(OOCStream<T> source : _sources)
 			source.propagateFailure(re);
-	}
-
-	@Override
-	public boolean hasStreamCache() {
-		return _sharedCache != null;
-	}
-
-	@Override
-	public CachingStream getStreamCache() {
-		return _sharedCache;
 	}
 
 	@Override

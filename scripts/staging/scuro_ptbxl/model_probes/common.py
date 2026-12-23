@@ -1,0 +1,250 @@
+# -------------------------------------------------------------
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+# -------------------------------------------------------------
+
+import json
+import os
+import platform
+import threading
+import time
+
+import numpy as np
+import psutil
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import roc_auc_score
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+SUPERCLASSES = ["NORM", "MI", "STTC", "CD", "HYP"]
+INFO_FIELDS = [
+    "layers",
+    "max_input_length",
+    "long_input",
+    "channels",
+    "license",
+    "weights_source",
+    "pretraining_data",
+    "seen_ptbxl_or_mimic",
+]
+COLUMNS = [
+    "model",
+    "sampling_rate",
+    "device",
+    "status",
+    "error",
+    "embedding_dim",
+    "macro_auc_fold9",
+    *[f"auc_{name}" for name in SUPERCLASSES],
+    "ms_per_record",
+    "cpu_peak_mb",
+    "gpu_peak_mb",
+    "load_seconds",
+    "batch_size",
+    "machine",
+    *INFO_FIELDS,
+]
+
+
+def load_sample(sample_dir, sampling_rate):
+    path = os.path.join(sample_dir, f"ptbxl_{sampling_rate}hz.npz")
+    with np.load(path) as file:
+        return {key: file[key] for key in file.files}
+
+
+class PeakMemory:
+    """Peak resident memory of this process, sampled in a background thread."""
+
+    def __init__(self, interval=0.01):
+        self.interval = interval
+        self.peak = 0
+        self._process = psutil.Process()
+        self._stop = threading.Event()
+
+    def _sample(self):
+        while not self._stop.is_set():
+            self.peak = max(self.peak, self._process.memory_info().rss)
+            self._stop.wait(self.interval)
+
+    def __enter__(self):
+        self.peak = self._process.memory_info().rss
+        self._thread = threading.Thread(target=self._sample, daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc_info):
+        self._stop.set()
+        self._thread.join()
+        self.peak = max(self.peak, self._process.memory_info().rss)
+
+
+def _cuda(device):
+    if device != "cuda":
+        return None
+    import torch
+
+    return torch.cuda
+
+
+def embed(embed_fn, signals, batch_size=32, device="cpu", warmup=1):
+    """Embeds signals of shape (N, length, leads) batch by batch.
+
+    embed_fn maps a batch to a (batch, dim) numpy array. The warmup batches
+    are not timed, and the runtime is returned per record.
+    """
+    cuda = _cuda(device)
+    for start in range(0, min(warmup * batch_size, len(signals)), batch_size):
+        embed_fn(signals[start : start + batch_size])
+    if cuda:
+        cuda.synchronize()
+        cuda.reset_peak_memory_stats()
+
+    batches = []
+    with PeakMemory() as memory:
+        began = time.perf_counter()
+        for start in range(0, len(signals), batch_size):
+            batch = embed_fn(signals[start : start + batch_size])
+            batches.append(np.asarray(batch, dtype=np.float32))
+        if cuda:
+            cuda.synchronize()
+        seconds = time.perf_counter() - began
+
+    stats = {"seconds": seconds, "records": len(signals), "cpu_peak": memory.peak}
+    if cuda:
+        stats["gpu_peak"] = cuda.max_memory_allocated()
+    return np.concatenate(batches), stats
+
+
+def macro_auc(train_x, train_y, validation_x, validation_y, seed=42):
+    """Fits one logistic regression per superclass on frozen embeddings."""
+    scores = np.zeros(validation_y.shape)
+    for column in range(train_y.shape[1]):
+        model = make_pipeline(
+            StandardScaler(), LogisticRegression(max_iter=1000, random_state=seed)
+        )
+        model.fit(train_x, train_y[:, column])
+        scores[:, column] = model.predict_proba(validation_x)[:, 1]
+    per_class = roc_auc_score(validation_y, scores, average=None)
+    return float(per_class.mean()), per_class
+
+
+def _error(error):
+    message = f"{type(error).__name__}: {error}".splitlines()[0]
+    return message[:300]
+
+
+def _mb(num_bytes):
+    return round(num_bytes / 2**20, 1)
+
+
+def run_probe(
+    info,
+    load_model,
+    make_embed,
+    sample_dir,
+    out,
+    sampling_rates=(100, 500),
+    batch_size=32,
+    device="cpu",
+):
+    """Loads a model once and writes one result row per sampling rate.
+
+    info holds the fixed fields of the model, at least its name under
+    "model". load_model returns the model. make_embed(model, sampling_rate)
+    returns an embed_fn, or None if the model does not accept that rate.
+    """
+    base = {
+        "model": info["model"],
+        "device": device,
+        "batch_size": batch_size,
+        "machine": platform.processor() or platform.machine(),
+    }
+    base.update({field: info.get(field, "") for field in INFO_FIELDS})
+
+    rows = []
+    try:
+        began = time.perf_counter()
+        model = load_model()
+        load_seconds = round(time.perf_counter() - began, 1)
+    except Exception as error:
+        rows.append({**base, "status": "load_failed", "error": _error(error)})
+        return _write(rows, out, info["model"])
+
+    for sampling_rate in sampling_rates:
+        row = {**base, "sampling_rate": sampling_rate, "load_seconds": load_seconds}
+        sample = load_sample(sample_dir, sampling_rate)
+        try:
+            embed_fn = make_embed(model, sampling_rate)
+            if embed_fn is None:
+                row["status"] = "not_supported"
+                rows.append(row)
+                continue
+            train_x, train_stats = embed(
+                embed_fn, sample["train_x"], batch_size, device
+            )
+            validation_x, validation_stats = embed(
+                embed_fn, sample["validation_x"], batch_size, device
+            )
+            auc, per_class = macro_auc(
+                train_x, sample["train_y"], validation_x, sample["validation_y"]
+            )
+        except Exception as error:
+            row.update(status="embed_failed", error=_error(error))
+            rows.append(row)
+            continue
+
+        stats = [train_stats, validation_stats]
+        seconds = sum(s["seconds"] for s in stats)
+        records = sum(s["records"] for s in stats)
+        row.update(
+            status="ok",
+            embedding_dim=train_x.shape[1],
+            macro_auc_fold9=round(auc, 4),
+            ms_per_record=round(1000 * seconds / records, 2),
+            cpu_peak_mb=_mb(max(s["cpu_peak"] for s in stats)),
+        )
+        row.update(
+            {
+                f"auc_{name}": round(float(auc), 4)
+                for name, auc in zip(SUPERCLASSES, per_class)
+            }
+        )
+        if "gpu_peak" in train_stats:
+            row["gpu_peak_mb"] = _mb(max(s["gpu_peak"] for s in stats))
+        rows.append(row)
+    return _write(rows, out, info["model"])
+
+
+def _write(rows, out, name):
+    os.makedirs(out, exist_ok=True)
+    rows = [{column: row.get(column, "") for column in COLUMNS} for row in rows]
+    with open(os.path.join(out, f"{name}.json"), "w") as file:
+        json.dump(rows, file, indent=2)
+    for row in rows:
+        rate = f" {row['sampling_rate']} Hz" if row["sampling_rate"] else ""
+        result = f"{row['model']}{rate}: {row['status']}"
+        if row["status"] == "ok":
+            result += (
+                f", macro auc {row['macro_auc_fold9']}, "
+                f"{row['ms_per_record']} ms/record, {row['cpu_peak_mb']} MB"
+            )
+        elif row["error"]:
+            result += f", {row['error']}"
+        print(result)
+    return rows

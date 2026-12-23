@@ -20,6 +20,7 @@
 # -------------------------------------------------------------
 
 import json
+import math
 import os
 import platform
 import threading
@@ -70,6 +71,29 @@ def load_sample(sample_dir, sampling_rate):
     path = os.path.join(sample_dir, f"ptbxl_{sampling_rate}hz.npz")
     with np.load(path) as file:
         return {key: file[key] for key in file.files}
+
+
+def window_starts(length, window):
+    """Start positions of evenly spaced windows that cover the whole signal."""
+    if length <= window:
+        return [0]
+    count = math.ceil(length / window)
+    return np.linspace(0, length - window, count).astype(int).tolist()
+
+
+def embed_leads(embed_series, batch, window):
+    """Embeds every lead on its own and concatenates the leads of a record.
+
+    embed_series maps (series, length) to (series, dim). Signals longer than
+    window are split into windows, and the window embeddings are averaged.
+    """
+    records, length = batch.shape[:2]
+    series = batch.transpose(0, 2, 1).reshape(-1, length)
+    windows = [
+        embed_series(series[:, start : start + window])
+        for start in window_starts(length, window)
+    ]
+    return np.mean(windows, axis=0).reshape(records, -1)
 
 
 class PeakMemory:

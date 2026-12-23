@@ -20,43 +20,25 @@
 # -------------------------------------------------------------
 
 import argparse
-import math
 import os
 
-import numpy as np
 import torch
 from chronos import BaseChronosPipeline
 
-from common import run_probe
+from common import embed_leads, run_probe
 
 ENCODER_LAYERS = {"tiny": 4, "small": 6}
 
 
-def window_starts(length, window):
-    """Start positions of evenly spaced windows that cover the whole signal."""
-    if length <= window:
-        return [0]
-    count = math.ceil(length / window)
-    return np.linspace(0, length - window, count).astype(int).tolist()
-
-
 def make_embed(pipeline, sampling_rate):
+    def embed_series(series):
+        # the second value is the mean and std of every series
+        hidden, _ = pipeline.embed(torch.from_numpy(series))
+        # the last token is [REG] and belongs to no patch
+        return hidden[:, :-1].mean(dim=1).numpy()
+
     window = pipeline.model_context_length
-
-    def embed_fn(batch):
-        records, length = batch.shape[:2]
-        # the model is univariate, every lead is one series
-        series = torch.from_numpy(batch.transpose(0, 2, 1).reshape(-1, length))
-        windows = []
-        for start in window_starts(length, window):
-            # the second value is the mean and std of every series
-            hidden, _ = pipeline.embed(series[:, start : start + window])
-            # the last token is [REG] and belongs to no patch
-            windows.append(hidden[:, :-1].mean(dim=1))
-        embeddings = torch.stack(windows).mean(dim=0)
-        return embeddings.reshape(records, -1).numpy()
-
-    return embed_fn
+    return lambda batch: embed_leads(embed_series, batch, window)
 
 
 def main():

@@ -29,10 +29,12 @@ import numpy as np
 import psutil
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
+from sklearn.model_selection import GridSearchCV, PredefinedSplit
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 SUPERCLASSES = ["NORM", "MI", "STTC", "CD", "HYP"]
+C_VALUES = [1e-5, 1e-4, 1e-3, 1e-2, 1e-1, 1]
 INFO_FIELDS = [
     "layers",
     "max_input_length",
@@ -52,6 +54,7 @@ COLUMNS = [
     "embedding_dim",
     "macro_auc_fold9",
     *[f"auc_{name}" for name in SUPERCLASSES],
+    "c_per_class",
     "ms_per_record",
     "cpu_peak_mb",
     "gpu_peak_mb",
@@ -131,17 +134,26 @@ def embed(embed_fn, signals, batch_size=32, device="cpu", warmup=1):
     return np.concatenate(batches), stats
 
 
-def macro_auc(train_x, train_y, validation_x, validation_y, seed=42):
-    """Fits one logistic regression per superclass on frozen embeddings."""
+def macro_auc(train_x, train_y, train_folds, validation_x, validation_y):
+    """Fits one logistic regression per superclass on frozen embeddings.
+
+    The regularization strength is chosen on the training folds, because the
+    embedding sizes of the models differ a lot. The folds share no patients.
+    """
     scores = np.zeros(validation_y.shape)
+    chosen = []
     for column in range(train_y.shape[1]):
-        model = make_pipeline(
-            StandardScaler(), LogisticRegression(max_iter=1000, random_state=seed)
+        search = GridSearchCV(
+            make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000)),
+            {"logisticregression__C": C_VALUES},
+            scoring="roc_auc",
+            cv=PredefinedSplit(train_folds),
         )
-        model.fit(train_x, train_y[:, column])
-        scores[:, column] = model.predict_proba(validation_x)[:, 1]
+        search.fit(train_x, train_y[:, column])
+        scores[:, column] = search.predict_proba(validation_x)[:, 1]
+        chosen.append(search.best_params_["logisticregression__C"])
     per_class = roc_auc_score(validation_y, scores, average=None)
-    return float(per_class.mean()), per_class
+    return float(per_class.mean()), per_class, chosen
 
 
 def _error(error):
@@ -184,7 +196,7 @@ def run_probe(
         load_seconds = round(time.perf_counter() - began, 1)
     except Exception as error:
         rows.append({**base, "status": "load_failed", "error": _error(error)})
-        return _write(rows, out, info["model"])
+        return _write(rows, out, f"{info['model']}_{device}")
 
     for sampling_rate in sampling_rates:
         row = {**base, "sampling_rate": sampling_rate, "load_seconds": load_seconds}
@@ -201,8 +213,12 @@ def run_probe(
             validation_x, validation_stats = embed(
                 embed_fn, sample["validation_x"], batch_size, device
             )
-            auc, per_class = macro_auc(
-                train_x, sample["train_y"], validation_x, sample["validation_y"]
+            macro, per_class, chosen = macro_auc(
+                train_x,
+                sample["train_y"],
+                sample["train_folds"],
+                validation_x,
+                sample["validation_y"],
             )
         except Exception as error:
             row.update(status="embed_failed", error=_error(error))
@@ -215,7 +231,8 @@ def run_probe(
         row.update(
             status="ok",
             embedding_dim=train_x.shape[1],
-            macro_auc_fold9=round(auc, 4),
+            macro_auc_fold9=round(macro, 4),
+            c_per_class=" ".join(f"{c:g}" for c in chosen),
             ms_per_record=round(1000 * seconds / records, 2),
             cpu_peak_mb=_mb(max(s["cpu_peak"] for s in stats)),
         )
@@ -228,7 +245,7 @@ def run_probe(
         if "gpu_peak" in train_stats:
             row["gpu_peak_mb"] = _mb(max(s["gpu_peak"] for s in stats))
         rows.append(row)
-    return _write(rows, out, info["model"])
+    return _write(rows, out, f"{info['model']}_{device}")
 
 
 def _write(rows, out, name):

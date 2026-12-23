@@ -54,10 +54,8 @@ public class StateTableUtilsTest {
 	@Before
 	public void setUp() {
 		GlobalMemoryBroker broker = new GlobalMemoryBroker(1_000_000_000);
-		_producer = new SyncMemoryAllowance(broker);
-		_reader = new SyncMemoryAllowance(broker);
-		_producer.setTargetMemory(MEMORY_LIMIT);
-		_reader.setTargetMemory(MEMORY_LIMIT);
+		_producer = new SyncMemoryAllowance(broker, MEMORY_LIMIT);
+		_reader = new SyncMemoryAllowance(broker, MEMORY_LIMIT);
 		_cache = new OOCCacheImpl(new OOCCacheTestUtils.RecordingOOCIOHandler(), MEMORY_LIMIT, MEMORY_LIMIT);
 		_source = new StateTable<>(_cache, 1);
 		_table = new StateTable<>(_cache, 2);
@@ -68,8 +66,8 @@ public class StateTableUtilsTest {
 		_source.close();
 		_table.close();
 		_cache.shutdown();
-		_producer.destroy();
-		_reader.destroy();
+		_producer.shutdown();
+		_reader.shutdown();
 	}
 
 	@Test

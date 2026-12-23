@@ -19,12 +19,12 @@
 
 package org.apache.sysds.runtime.ooc.stream;
 
+import java.util.concurrent.CompletableFuture;
 import java.util.function.ToLongFunction;
 
 import org.apache.sysds.runtime.DMLRuntimeException;
 import org.apache.sysds.runtime.instructions.ooc.OOCStream;
 import org.apache.sysds.runtime.instructions.ooc.SubscribableTaskQueue;
-import org.apache.sysds.runtime.ooc.cache.OOCFuture;
 import org.apache.sysds.runtime.ooc.memory.MemoryAllowance;
 import org.apache.sysds.runtime.ooc.memory.ReservationBudget;
 import org.apache.sysds.runtime.ooc.primitives.OOCPrimitive;
@@ -96,7 +96,7 @@ public final class AllocatedOOCStream<T> extends SubscribableTaskQueue<T> {
 
 	private void retainUntilAllocated(OOCStream.QueueCallback<T> callback, long bytes) {
 		OOCStream.QueueCallback<T> retained = callback.keepOpen();
-		OOCFuture<Void> reservation;
+		CompletableFuture<Void> reservation;
 		synchronized(this) {
 			_pendingReservations++;
 		}

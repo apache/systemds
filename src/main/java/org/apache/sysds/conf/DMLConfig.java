@@ -148,6 +148,10 @@ public class DMLConfig
 	public static final String ASYNC_PREFETCH = "sysds.async.prefetch";  // boolean: enable asynchronous prefetching spark/gpu intermediates
 	public static final String ASYNC_SPARK_BROADCAST = "sysds.async.broadcast";  // boolean: enable asynchronous broadcasting CP intermediates
 	public static final String ASYNC_SPARK_CHECKPOINT = "sysds.async.checkpoint";  // boolean: enable compile-time persisting of Spark intermediates
+	public static final String OOC_MEM_BROKER_FRACTION = "sysds.ooc.memory.broker.fraction";
+	public static final String OOC_MEM_BROKER_MAX = "sysds.ooc.memory.broker.max"; // in bytes, -1 disables the cap
+	public static final String OOC_MEM_TASK_SHARE = "sysds.ooc.memory.task.share"; // active task bytes <= broker/share
+	public static final String OOC_MEM_BACKPRESSURE = "sysds.ooc.memory.backpressure";
 	public static final String OOC_WRITE_PARTITION_BYTES = "sysds.ooc.write.partition.bytes";
 	//internal config
 	public static final String DEFAULT_SHARED_DIR_PERMISSION = "777"; //for local fs and DFS
@@ -237,6 +241,10 @@ public class DMLConfig
 		_defaultVals.put(ASYNC_PREFETCH,   "false" );
 		_defaultVals.put(ASYNC_SPARK_BROADCAST,  "false" );
 		_defaultVals.put(ASYNC_SPARK_CHECKPOINT,  "false" );
+		_defaultVals.put(OOC_MEM_BROKER_FRACTION, "0.3333");
+		_defaultVals.put(OOC_MEM_BROKER_MAX, String.valueOf(3L * 1024 * 1024 * 1024)); // 3GB
+		_defaultVals.put(OOC_MEM_TASK_SHARE, "4");
+		_defaultVals.put(OOC_MEM_BACKPRESSURE, "true");
 		_defaultVals.put(OOC_WRITE_PARTITION_BYTES, "auto");
 	}
 	

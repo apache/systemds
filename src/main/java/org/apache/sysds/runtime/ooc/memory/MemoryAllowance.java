@@ -19,42 +19,89 @@
 
 package org.apache.sysds.runtime.ooc.memory;
 
-import org.apache.sysds.runtime.ooc.cache.OOCFuture;
+import java.util.concurrent.CompletableFuture;
 
+/**
+ * Memory budget interface for OOC operators and tasks with two reservation levels:
+ * <ul>
+ * <li><b>Plain reservations</b> ({@code *Reserve*}): acquire broker-backed bytes immediately (e.g., cache pins or
+ * continuation work) subject only to broker availability and the consumption limit.</li>
+ * <li><b>Task reservations</b> ({@code *ReserveTask*}): admit new operator work, additionally gated by per-operator
+ * active-task concurrency and passive-output backpressure.</li>
+ * </ul>
+ */
 public interface MemoryAllowance {
+	/** Non-blocking plain reservation; returns {@code false} if broker or consumption limit cannot admit it. */
 	boolean tryReserve(long bytes);
 
+	/** Non-blocking task admission. */
+	default boolean tryReserveTask(long bytes) {
+		return tryReserve(bytes);
+	}
+
+	/** Blocks until a plain reservation of {@code bytes} is granted. */
 	void reserveBlocking(long bytes);
 
-	OOCFuture<Void> reserveAsync(long bytes);
+	CompletableFuture<Void> reserveAsync(long bytes);
+
+	default CompletableFuture<Void> reserveTaskAsync(long bytes) {
+		return reserveAsync(bytes);
+	}
+
+	/** Asynchronously reserves {@code bytes} in a {@link ReservationBudget}. */
+	default CompletableFuture<ReservationBudget> reserveBudgetAsync(long bytes) {
+		return reserveAsync(bytes).thenApply(ignored -> new ReservationBudget(this, bytes));
+	}
+
+	/** Asynchronously admits a task of {@code bytes} in a {@link ReservationBudget}. */
+	default CompletableFuture<ReservationBudget> reserveTaskBudgetAsync(long bytes) {
+		return reserveTaskAsync(bytes).thenApply(ignored -> new ReservationBudget(this, bytes));
+	}
 
 	void release(long bytes);
 
 	long getUsedMemory();
 
-	long getGrantedMemory();
+	/** Marks already-reserved bytes as passive (finished task output awaiting downstream consumption). */
+	default void addPassiveMemory(long bytes) {
+	}
 
-	long getTargetMemory();
+	default void removePassiveMemory(long bytes) {
+	}
 
-	void setTargetMemory(long targetMemory);
+	default long getPassiveMemory() {
+		return 0;
+	}
+
+	default void addParkedMemory(long bytes) {
+		addPassiveMemory(bytes);
+	}
+
+	default void removeParkedMemory(long bytes) {
+		removePassiveMemory(bytes);
+	}
+
+	default long getActiveMemory() {
+		return Math.max(0, getUsedMemory() - getPassiveMemory());
+	}
 
 	void shutdown();
 
 	boolean isShutdown();
 
-	default void destroy() {
-		shutdown();
+	default long getConsumptionLimit() {
+		return Long.MAX_VALUE;
 	}
 
-	default long getFreeMemory() {
-		return Math.max(0, getGrantedMemory() - getUsedMemory());
+	default GlobalMemoryBroker getBroker() {
+		return null;
 	}
 
-	default boolean isUnderPressure() {
-		return getGrantedMemory() > getTargetMemory();
+	default MemoryAllowance rootAllowance() {
+		return this;
 	}
 
-	default long reclaimUnused() {
-		return 0;
+	default String debugState() {
+		return getClass().getSimpleName();
 	}
 }

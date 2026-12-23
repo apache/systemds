@@ -20,6 +20,7 @@
 package org.apache.sysds.runtime.ooc.primitives;
 
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -166,10 +167,10 @@ public final class GeneralMMultOOCPrimitive extends OOCPrimitive {
 				return;
 			}
 
-			OOCFuture<?> reservation = _allowance.reserveAsync(_taskBytes);
+			CompletableFuture<?> reservation = _allowance.reserveAsync(_taskBytes);
 
 			if(!reservation.isDone()) {
-				// _nextTask ctr cannot be stale due to OOCFuture synchronization barrier
+				// _nextTask ctr cannot be stale due to reservation synchronization barrier
 				reservation.whenComplete((ignored, error) -> {
 					if(error != null) {
 						fail(error);

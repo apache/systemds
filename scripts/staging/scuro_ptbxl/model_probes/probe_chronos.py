@@ -19,13 +19,10 @@
 #
 # -------------------------------------------------------------
 
-import argparse
-import os
-
 import torch
 from chronos import BaseChronosPipeline
 
-from common import embed_leads, run_probe
+from common import embed_leads, parse_args, run_probe
 
 ENCODER_LAYERS = {"tiny": 4, "small": 6}
 
@@ -42,19 +39,7 @@ def make_embed(pipeline, sampling_rate):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Probe Chronos-Bolt")
-    parser.add_argument("--sample", required=True, help="folder of prepare_sample.py")
-    parser.add_argument("--out", required=True, help="folder for the result rows")
-    parser.add_argument("--size", choices=list(ENCODER_LAYERS), default="tiny")
-    parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
-    parser.add_argument("--batch-size", type=int, default=32)
-    parser.add_argument(
-        "--num-timing",
-        type=int,
-        help="only time this many records, without the quality check",
-    )
-    args = parser.parse_args()
-
+    args = parse_args("Probe Chronos-Bolt", list(ENCODER_LAYERS))
     name = f"chronos-bolt-{args.size}"
     info = {
         "model": name,
@@ -76,8 +61,8 @@ def main():
             f"amazon/{name}", device_map=args.device
         ),
         make_embed,
-        os.path.expanduser(args.sample),
-        os.path.expanduser(args.out),
+        args.sample,
+        args.out,
         batch_size=args.batch_size,
         device=args.device,
         num_timing=args.num_timing,

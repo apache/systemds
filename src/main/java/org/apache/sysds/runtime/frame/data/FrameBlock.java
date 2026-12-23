@@ -59,14 +59,10 @@ import org.apache.sysds.runtime.frame.data.iterators.IteratorFactory;
 import org.apache.sysds.runtime.frame.data.lib.FrameFromMatrixBlock;
 import org.apache.sysds.runtime.frame.data.lib.FrameLibAppend;
 import org.apache.sysds.runtime.frame.data.lib.FrameLibApplySchema;
+import org.apache.sysds.runtime.frame.data.lib.FrameLibBinaryOperations;
 import org.apache.sysds.runtime.frame.data.lib.FrameLibDetectSchema;
 import org.apache.sysds.runtime.frame.data.lib.FrameLibRemoveEmpty;
 import org.apache.sysds.runtime.frame.data.lib.FrameUtil;
-import org.apache.sysds.runtime.functionobjects.ValueComparisonFunction;
-import org.apache.sysds.runtime.instructions.cp.BooleanObject;
-import org.apache.sysds.runtime.instructions.cp.DoubleObject;
-import org.apache.sysds.runtime.instructions.cp.IntObject;
-import org.apache.sysds.runtime.instructions.cp.ScalarObject;
 import org.apache.sysds.runtime.io.IOUtilFunctions;
 import org.apache.sysds.runtime.matrix.data.MatrixBlock;
 import org.apache.sysds.runtime.matrix.data.Pair;
@@ -1013,72 +1009,7 @@ public class FrameBlock implements CacheBlock<FrameBlock>, Externalizable {
 	 * @return a boolean frameBlock
 	 */
 	public FrameBlock binaryOperations(BinaryOperator bop, FrameBlock that, FrameBlock out) {
-		if(getNumColumns() != that.getNumColumns() && getNumRows() != that.getNumColumns())
-			throw new DMLRuntimeException("Frame dimension mismatch " + getNumRows() + " * " + getNumColumns() + " != "
-				+ that.getNumRows() + " * " + that.getNumColumns());
-		String[][] outputData = new String[getNumRows()][getNumColumns()];
-		// compare output value, incl implicit type promotion if necessary
-		if(bop.fn instanceof ValueComparisonFunction) {
-			ValueComparisonFunction vcomp = (ValueComparisonFunction) bop.fn;
-			out = executeValueComparisons(this, that, vcomp, outputData);
-		}
-		else
-			throw new DMLRuntimeException("Unsupported binary operation on frames (only comparisons supported)");
-
-		return out;
-	}
-
-	private FrameBlock executeValueComparisons(FrameBlock frameBlock, FrameBlock that, ValueComparisonFunction vcomp,
-		String[][] outputData) {
-		for(int i = 0; i < getNumColumns(); i++) {
-			if(getSchema()[i] == ValueType.STRING || that.getSchema()[i] == ValueType.STRING) {
-				for(int j = 0; j < getNumRows(); j++) {
-					if(checkAndSetEmpty(frameBlock, that, outputData, j, i))
-						continue;
-					String v1 = UtilFunctions.objectToString(get(j, i));
-					String v2 = UtilFunctions.objectToString(that.get(j, i));
-					outputData[j][i] = String.valueOf(vcomp.compare(v1, v2));
-				}
-			}
-			else if(getSchema()[i] == ValueType.FP64 || that.getSchema()[i] == ValueType.FP64 ||
-				getSchema()[i] == ValueType.FP32 || that.getSchema()[i] == ValueType.FP32) {
-				for(int j = 0; j < getNumRows(); j++) {
-					if(checkAndSetEmpty(frameBlock, that, outputData, j, i))
-						continue;
-					ScalarObject so1 = new DoubleObject(Double.parseDouble(get(j, i).toString()));
-					ScalarObject so2 = new DoubleObject(Double.parseDouble(that.get(j, i).toString()));
-					outputData[j][i] = String.valueOf(vcomp.compare(so1.getDoubleValue(), so2.getDoubleValue()));
-				}
-			}
-			else if(getSchema()[i] == ValueType.INT64 || that.getSchema()[i] == ValueType.INT64 ||
-				getSchema()[i] == ValueType.INT32 || that.getSchema()[i] == ValueType.INT32) {
-				for(int j = 0; j < this.getNumRows(); j++) {
-					if(checkAndSetEmpty(frameBlock, that, outputData, j, i))
-						continue;
-					ScalarObject so1 = new IntObject(Integer.parseInt(get(j, i).toString()));
-					ScalarObject so2 = new IntObject(Integer.parseInt(that.get(j, i).toString()));
-					outputData[j][i] = String.valueOf(vcomp.compare(so1.getLongValue(), so2.getLongValue()));
-				}
-			}
-			else {
-				for(int j = 0; j < getNumRows(); j++) {
-					if(checkAndSetEmpty(frameBlock, that, outputData, j, i))
-						continue;
-					ScalarObject so1 = new BooleanObject(Boolean.parseBoolean(get(j, i).toString()));
-					ScalarObject so2 = new BooleanObject(Boolean.parseBoolean(that.get(j, i).toString()));
-					outputData[j][i] = String.valueOf(vcomp.compare(so1.getBooleanValue(), so2.getBooleanValue()));
-				}
-			}
-		}
-		return new FrameBlock(UtilFunctions.nCopies(frameBlock.getNumColumns(), ValueType.BOOLEAN), outputData);
-	}
-
-	private static boolean checkAndSetEmpty(FrameBlock fb1, FrameBlock fb2, String[][] out, int r, int c) {
-		if(fb1.get(r, c) == null || fb2.get(r, c) == null) {
-			out[r][c] = (fb1.get(r, c) == null && fb2.get(r, c) == null) ? "true" : "false";
-			return true;
-		}
-		return false;
+		return FrameLibBinaryOperations.binaryOperations(this, bop, that, out);
 	}
 
 	public FrameBlock leftIndexingOperations(FrameBlock rhsFrame, IndexRange ixrange, FrameBlock ret) {

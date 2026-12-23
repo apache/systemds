@@ -56,6 +56,7 @@ COLUMNS = [
     *[f"auc_{name}" for name in SUPERCLASSES],
     "c_per_class",
     "ms_per_record",
+    "timed_records",
     "cpu_peak_mb",
     "gpu_peak_mb",
     "load_seconds",
@@ -105,11 +106,19 @@ def _cuda(device):
     return torch.cuda
 
 
+def _machine(device):
+    cuda = _cuda(device)
+    if cuda:
+        return cuda.get_device_name()
+    return platform.processor() or platform.machine()
+
+
 def embed(embed_fn, signals, batch_size=32, device="cpu", warmup=1):
     """Embeds signals of shape (N, length, leads) batch by batch.
 
     embed_fn maps a batch to a (batch, dim) numpy array. The warmup batches
-    are not timed, and the runtime is returned per record.
+    are not timed. Returns the embeddings and the seconds, number of records
+    and peak memory of the run.
     """
     cuda = _cuda(device)
     for start in range(0, min(warmup * batch_size, len(signals)), batch_size):
@@ -174,20 +183,24 @@ def run_probe(
     sampling_rates=(100, 500),
     batch_size=32,
     device="cpu",
+    num_timing=None,
 ):
     """Loads a model once and writes one result row per sampling rate.
 
     info holds the fixed fields of the model, at least its name under
     "model". load_model returns the model. make_embed(model, sampling_rate)
     returns an embed_fn, or None if the model does not accept that rate.
+    With num_timing, only that many records are embedded to measure runtime
+    and memory, and the quality check is left out.
     """
     base = {
         "model": info["model"],
         "device": device,
         "batch_size": batch_size,
-        "machine": platform.processor() or platform.machine(),
+        "machine": _machine(device),
     }
     base.update({field: info.get(field, "") for field in INFO_FIELDS})
+    path = os.path.join(out, f"{info['model']}_{device}.json")
 
     rows = []
     try:
@@ -195,8 +208,8 @@ def run_probe(
         model = load_model()
         load_seconds = round(time.perf_counter() - began, 1)
     except Exception as error:
-        rows.append({**base, "status": "load_failed", "error": _error(error)})
-        return _write(rows, out, f"{info['model']}_{device}")
+        _add_row(rows, {**base, "status": "load_failed", "error": _error(error)}, path)
+        return rows
 
     for sampling_rate in sampling_rates:
         row = {**base, "sampling_rate": sampling_rate, "load_seconds": load_seconds}
@@ -205,63 +218,70 @@ def run_probe(
             embed_fn = make_embed(model, sampling_rate)
             if embed_fn is None:
                 row["status"] = "not_supported"
-                rows.append(row)
-                continue
-            train_x, train_stats = embed(
-                embed_fn, sample["train_x"], batch_size, device
-            )
-            validation_x, validation_stats = embed(
-                embed_fn, sample["validation_x"], batch_size, device
-            )
-            macro, per_class, chosen = macro_auc(
-                train_x,
-                sample["train_y"],
-                sample["train_folds"],
-                validation_x,
-                sample["validation_y"],
-            )
+            elif num_timing is not None:
+                signals = sample["train_x"][:num_timing]
+                embeddings, stats = embed(embed_fn, signals, batch_size, device)
+                row.update(status="ok", embedding_dim=embeddings.shape[1])
+                row.update(_costs([stats]))
+            else:
+                row.update(_full_check(embed_fn, sample, batch_size, device))
         except Exception as error:
             row.update(status="embed_failed", error=_error(error))
-            rows.append(row)
-            continue
-
-        stats = [train_stats, validation_stats]
-        seconds = sum(s["seconds"] for s in stats)
-        records = sum(s["records"] for s in stats)
-        row.update(
-            status="ok",
-            embedding_dim=train_x.shape[1],
-            macro_auc_fold9=round(macro, 4),
-            c_per_class=" ".join(f"{c:g}" for c in chosen),
-            ms_per_record=round(1000 * seconds / records, 2),
-            cpu_peak_mb=_mb(max(s["cpu_peak"] for s in stats)),
-        )
-        row.update(
-            {
-                f"auc_{name}": round(float(auc), 4)
-                for name, auc in zip(SUPERCLASSES, per_class)
-            }
-        )
-        if "gpu_peak" in train_stats:
-            row["gpu_peak_mb"] = _mb(max(s["gpu_peak"] for s in stats))
-        rows.append(row)
-    return _write(rows, out, f"{info['model']}_{device}")
-
-
-def _write(rows, out, name):
-    os.makedirs(out, exist_ok=True)
-    rows = [{column: row.get(column, "") for column in COLUMNS} for row in rows]
-    with open(os.path.join(out, f"{name}.json"), "w") as file:
-        json.dump(rows, file, indent=2)
-    for row in rows:
-        rate = f" {row['sampling_rate']} Hz" if row["sampling_rate"] else ""
-        result = f"{row['model']}{rate}: {row['status']}"
-        if row["status"] == "ok":
-            result += (
-                f", macro auc {row['macro_auc_fold9']}, "
-                f"{row['ms_per_record']} ms/record, {row['cpu_peak_mb']} MB"
-            )
-        elif row["error"]:
-            result += f", {row['error']}"
-        print(result)
+        _add_row(rows, row, path)
     return rows
+
+
+def _full_check(embed_fn, sample, batch_size, device):
+    train_x, train_stats = embed(embed_fn, sample["train_x"], batch_size, device)
+    validation_x, validation_stats = embed(
+        embed_fn, sample["validation_x"], batch_size, device
+    )
+    macro, per_class, chosen = macro_auc(
+        train_x,
+        sample["train_y"],
+        sample["train_folds"],
+        validation_x,
+        sample["validation_y"],
+    )
+    result = {
+        "status": "ok",
+        "embedding_dim": train_x.shape[1],
+        "macro_auc_fold9": round(macro, 4),
+        "c_per_class": " ".join(f"{c:g}" for c in chosen),
+    }
+    for name, auc in zip(SUPERCLASSES, per_class):
+        result[f"auc_{name}"] = round(float(auc), 4)
+    result.update(_costs([train_stats, validation_stats]))
+    return result
+
+
+def _costs(runs):
+    seconds = sum(run["seconds"] for run in runs)
+    records = sum(run["records"] for run in runs)
+    costs = {
+        "ms_per_record": round(1000 * seconds / records, 2),
+        "timed_records": records,
+        "cpu_peak_mb": _mb(max(run["cpu_peak"] for run in runs)),
+    }
+    if "gpu_peak" in runs[0]:
+        costs["gpu_peak_mb"] = _mb(max(run["gpu_peak"] for run in runs))
+    return costs
+
+
+def _add_row(rows, row, path):
+    """Saves the rows after every sampling rate, a stopped run keeps them."""
+    row = {column: row.get(column, "") for column in COLUMNS}
+    rows.append(row)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as file:
+        json.dump(rows, file, indent=2)
+
+    rate = f" {row['sampling_rate']} Hz" if row["sampling_rate"] else ""
+    result = f"{row['model']}{rate}: {row['status']}"
+    if row["status"] == "ok":
+        if row["macro_auc_fold9"] != "":
+            result += f", macro auc {row['macro_auc_fold9']}"
+        result += f", {row['ms_per_record']} ms/record, {row['cpu_peak_mb']} MB"
+    elif row["error"]:
+        result += f", {row['error']}"
+    print(result, flush=True)

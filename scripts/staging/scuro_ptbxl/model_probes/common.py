@@ -117,7 +117,7 @@ def embed_leads(embed_series, batch, window):
 
 
 class PeakMemory:
-    """Peak resident memory of this process, sampled in a background thread."""
+    """Peak memory of this process, sampled in a background thread."""
 
     def __init__(self, interval=0.01):
         self.interval = interval
@@ -125,13 +125,18 @@ class PeakMemory:
         self._process = psutil.Process()
         self._stop = threading.Event()
 
+    def _used(self):
+        info = self._process.memory_info()
+        # windows moves idle memory out of the rss, private still counts it
+        return getattr(info, "private", info.rss)
+
     def _sample(self):
         while not self._stop.is_set():
-            self.peak = max(self.peak, self._process.memory_info().rss)
+            self.peak = max(self.peak, self._used())
             self._stop.wait(self.interval)
 
     def __enter__(self):
-        self.peak = self._process.memory_info().rss
+        self.peak = self._used()
         self._thread = threading.Thread(target=self._sample, daemon=True)
         self._thread.start()
         return self
@@ -139,7 +144,7 @@ class PeakMemory:
     def __exit__(self, *exc_info):
         self._stop.set()
         self._thread.join()
-        self.peak = max(self.peak, self._process.memory_info().rss)
+        self.peak = max(self.peak, self._used())
 
 
 def _cuda(device):
@@ -181,9 +186,12 @@ def embed(embed_fn, signals, batch_size=32, device="cpu", warmup=1):
             cuda.synchronize()
         seconds = time.perf_counter() - began
 
-    stats = {"seconds": seconds, "records": len(signals), "cpu_peak": memory.peak}
+    stats = {"seconds": seconds, "records": len(signals)}
     if cuda:
+        # windows also counts the gpu memory in the memory of the process
         stats["gpu_peak"] = cuda.max_memory_allocated()
+    else:
+        stats["cpu_peak"] = memory.peak
     return np.concatenate(batches), stats
 
 
@@ -305,10 +313,10 @@ def _costs(runs):
     costs = {
         "ms_per_record": round(1000 * seconds / records, 2),
         "timed_records": records,
-        "cpu_peak_mb": _mb(max(run["cpu_peak"] for run in runs)),
     }
-    if "gpu_peak" in runs[0]:
-        costs["gpu_peak_mb"] = _mb(max(run["gpu_peak"] for run in runs))
+    for peak in ("cpu_peak", "gpu_peak"):
+        if peak in runs[0]:
+            costs[f"{peak}_mb"] = _mb(max(run[peak] for run in runs))
     return costs
 
 
@@ -325,7 +333,8 @@ def _add_row(rows, row, path):
     if row["status"] == "ok":
         if row["macro_auc_fold9"] != "":
             result += f", macro auc {row['macro_auc_fold9']}"
-        result += f", {row['ms_per_record']} ms/record, {row['cpu_peak_mb']} MB"
+        peak = row["gpu_peak_mb"] or row["cpu_peak_mb"]
+        result += f", {row['ms_per_record']} ms/record, {peak} MB"
     elif row["error"]:
         result += f", {row['error']}"
     print(result, flush=True)

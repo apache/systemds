@@ -68,12 +68,13 @@ COLUMNS = [
 ]
 
 
-def parse_args(description, sizes):
+def parse_args(description, sizes=None):
     """The command line shared by the model probes."""
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--sample", required=True, help="folder of prepare_sample.py")
     parser.add_argument("--out", required=True, help="folder for the result rows")
-    parser.add_argument("--size", choices=sizes, default=sizes[0])
+    if sizes:
+        parser.add_argument("--size", choices=sizes, default=sizes[0])
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument(

@@ -233,15 +233,14 @@ public final class MaterializedStoreStreamable implements OOCStreamable<IndexedM
 	private void tryFinalize() {
 		MaterializedStore<IndexedMatrixValue> store;
 		SyncMemoryAllowance allowance = null;
-		boolean seal = false;
 		boolean close = false;
 		synchronized(this) {
 			store = _store;
 			if(!_deleteScheduled || _reservedReaders != 0 || _pendingReaders != 0)
 				return;
-			if(store != null && !_readersSealed) {
+			if(store != null && !_readersSealed && !_closed) {
 				_readersSealed = true;
-				seal = true;
+				store.sealReaders();
 			}
 			if(_materializationDone && _activeReaders == 0 && !_closed) {
 				_closed = true;
@@ -249,8 +248,6 @@ public final class MaterializedStoreStreamable implements OOCStreamable<IndexedM
 				allowance = _readerAllowance;
 			}
 		}
-		if(seal)
-			store.sealReaders();
 		if(close)
 			store.close();
 		if(allowance != null)

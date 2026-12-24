@@ -19,243 +19,215 @@
 
 package org.apache.sysds.runtime.ooc.memory;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.LongAdder;
+
+import org.apache.sysds.api.DMLScript;
+import org.apache.sysds.conf.ConfigurationManager;
+import org.apache.sysds.conf.DMLConfig;
 import org.apache.sysds.utils.Statistics;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
+public class GlobalMemoryBroker {
+	private static final long MIN_BROKER_BYTES = 64L * 1024 * 1024;
+	private static final long DEFAULT_STRICT_FREE_BYTES = 100L * 1024 * 1024; // absolute cap for small brokers
+	private static final double DEFAULT_STRICT_FRACTION = 0.85;
 
-public class GlobalMemoryBroker implements MemoryBroker {
-	private static final long RECLAIM_RETRY_DELAY_MS = 5;
-	private static final double RECLAIM_PRESSURE = 0.85;
-	private static final ScheduledThreadPoolExecutor RECLAIM_EXECUTOR = createReclaimExecutor();
+	private static volatile GlobalMemoryBroker BROKER; // main broker
 
-	private enum BrokerMode {
-		RELAXED, STRICT
+	private final long _allowedBytes;
+	private final long _strictFreeBytes;
+	private final LongAdder _activeBytes = new LongAdder();
+	private final AtomicInteger _activeAllowances = new AtomicInteger();
+	private final CopyOnWriteArrayList<SyncMemoryAllowance> _allowances = new CopyOnWriteArrayList<>();
+	private final Set<SyncMemoryAllowance> _waitingAllowances = ConcurrentHashMap.newKeySet();
+
+	private long _usedBytes;
+	private int _holders;
+	private BrokerMode _brokerMode = BrokerMode.RELAXED;
+
+	public GlobalMemoryBroker(long allowedBytes) {
+		this(allowedBytes, DEFAULT_STRICT_FREE_BYTES, DEFAULT_STRICT_FRACTION);
 	}
 
-	private static final GlobalMemoryBroker BROKER = new GlobalMemoryBroker(Runtime.getRuntime().maxMemory() / 3);
+	public GlobalMemoryBroker(long allowedBytes, long strictFreeBytes, double strictFraction) {
+		_allowedBytes = allowedBytes;
+		_strictFreeBytes = Math.max(strictFreeBytes, (long) (allowedBytes * (1 - strictFraction)));
+	}
 
 	public static GlobalMemoryBroker get() {
+		GlobalMemoryBroker broker = BROKER;
+		if(broker == null) {
+			synchronized(GlobalMemoryBroker.class) {
+				if(BROKER == null)
+					BROKER = new GlobalMemoryBroker(brokerBytes());
+				broker = BROKER;
+			}
+		}
+		return broker;
+	}
+
+	public static GlobalMemoryBroker getIfInitialized() {
 		return BROKER;
 	}
 
-	private final long _allowedBytes;
-	private final CopyOnWriteArrayList<MemoryAllowance> _allowances;
-	private final AtomicBoolean _reclaimRunning;
-	private long _usedBytes;
-	private BrokerMode _brokerMode;
-
-	private record TargetUpdate(MemoryAllowance _allowance, long _target) {}
-
-	private static ScheduledThreadPoolExecutor createReclaimExecutor() {
-		ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1, runnable -> {
-			Thread thread = new Thread(runnable, "ooc-memory-broker-reclaimer");
-			thread.setDaemon(true);
-			return thread;
-		});
-		executor.setRemoveOnCancelPolicy(true);
-		return executor;
+	public long getAllowedMemory() {
+		return _allowedBytes;
 	}
 
-	public GlobalMemoryBroker(long allowedBytes) {
-		_allowedBytes = allowedBytes;
-		_usedBytes = 0;
-		_allowances = new CopyOnWriteArrayList<>();
-		_reclaimRunning = new AtomicBoolean(false);
+	/** Active (admitted, unfinished) bytes of all allowances on this broker. */
+	public long getActiveMemory() {
+		return _activeBytes.sum();
 	}
 
-	@Override
-	public long requestMemory(MemoryAllowance allowance, long minSize, long maxSize) {
-		List<TargetUpdate> updates = null;
-		long allow = 0;
-		synchronized(this) {
-			if(minSize < 0 || maxSize < minSize)
-				throw new IllegalArgumentException();
-			long free = _allowedBytes - _usedBytes;
-			if(free >= minSize) {
-				allow = Math.min(free, maxSize);
-				_usedBytes += allow;
-				updates = rebalance(false);
-			}
-		}
-		if(updates != null)
-			applyTargetUpdates(updates);
-		return allow;
+	public synchronized long getUsedMemory() {
+		return _usedBytes;
 	}
 
-	@Override
-	public void freeMemory(MemoryAllowance allowance, long freedMemory) {
-		List<TargetUpdate> updates;
-		synchronized(this) {
-			if(freedMemory < 0)
-				throw new IllegalArgumentException();
-			_usedBytes -= freedMemory;
-			updates = rebalanceAfterFree();
-		}
-		if(updates != null)
-			applyTargetUpdates(updates);
-		if(freedMemory > 0)
-			notifyReservationWaiters();
+	public synchronized boolean isStrictMode() {
+		return _brokerMode == BrokerMode.STRICT;
 	}
 
-	@Override
-	public void shutdownAllowance(MemoryAllowance allowance) {
-		List<TargetUpdate> updates;
-		synchronized(this) {
-			updates = rebalance(true);
-		}
-		applyTargetUpdates(updates);
-		notifyReservationWaiters();
+	public synchronized long getFairShare(long taskBytes) {
+		return getFairShareFloored(taskBytes);
 	}
 
-	@Override
-	public void destroyAllowance(MemoryAllowance allowance, long freedMemory) {
-		List<TargetUpdate> updates;
-		synchronized(this) {
-			if(freedMemory < 0)
-				throw new IllegalArgumentException();
-			_allowances.remove(allowance);
-			_usedBytes -= freedMemory;
-			updates = rebalance(true);
-		}
-		applyTargetUpdates(updates);
-		notifyReservationWaiters();
+	public String describeAllowances() {
+		List<SyncMemoryAllowance> holders = new ArrayList<>();
+		for(SyncMemoryAllowance allowance : _allowances)
+			if(allowance.getUsedMemory() > 0)
+				holders.add(allowance);
+		holders.sort(Comparator.comparingLong(SyncMemoryAllowance::getUsedMemory).reversed());
+		StringBuilder sb = new StringBuilder(holders.size() + " allowance(s) holding, of " + _allowances.size()
+			+ " attached:");
+		for(SyncMemoryAllowance allowance : holders)
+			sb.append("\n   ").append(allowance.getClass().getSimpleName()).append('@')
+				.append(System.identityHashCode(allowance)).append(" used=").append(allowance.getUsedMemory())
+				.append(" limit=").append(allowance.getConsumptionLimit()).append(" shutdown=")
+				.append(allowance.isShutdown());
+		return sb.toString();
 	}
 
-	@Override
-	public synchronized void attachAllowance(MemoryAllowance allowance) {
+	void attachAllowance(SyncMemoryAllowance allowance) {
 		_allowances.add(allowance);
-		allowance.setTargetMemory(_allowedBytes);
 	}
 
-	@Override
-	public void reservationBlocked(MemoryAllowance allowance, long bytes) {
-		if(_reclaimRunning.compareAndSet(false, true))
-			RECLAIM_EXECUTOR.execute(this::runReclaim);
+	synchronized void reserveFloor(long bytes) {
+		if(bytes <= 0)
+			return;
+		if(_usedBytes + bytes > _allowedBytes)
+			throw new IllegalStateException(
+				"Cannot reserve floor " + bytes + " bytes: broker has " + (_allowedBytes - _usedBytes) + " free");
+		_usedBytes += bytes;
+		updateMode();
 	}
 
-	private void runReclaim() {
-		Statistics.incrementOOCMemoryReclaimRun();
-		long nanos = System.nanoTime();
-		try {
-			long reclaimed = 0;
-			for(MemoryAllowance allowance : _allowances)
-				if(!allowance.isShutdown())
-					reclaimed += allowance.reclaimUnused();
-			Statistics.accumulateOOCMemoryReclaimBytes(reclaimed);
-			if(reclaimed == 0)
-				return;
+	void addActiveMemory(long delta, int activeAllowancesDelta) {
+		_activeBytes.add(delta);
+		int allowances = activeAllowancesDelta == 0 ? _activeAllowances.get() :
+			_activeAllowances.addAndGet(activeAllowancesDelta);
+		if(DMLScript.OOC_STATISTICS && this == BROKER)
+			Statistics.maxOOCActiveTasks(_activeBytes.sum(), allowances);
+	}
 
-			List<TargetUpdate> updates;
-			synchronized(this) {
-				_usedBytes = Math.max(0, _usedBytes - reclaimed);
-				updates = rebalanceAfterFree();
+	boolean tryAllocate(long currentUsed, long bytes) {
+		boolean granted = false;
+		long usedAfter;
+		synchronized(this) {
+			long free = _allowedBytes - _usedBytes;
+			if(free >= bytes && (_brokerMode != BrokerMode.STRICT || currentUsed < getFairShareFloored(bytes))) {
+				_usedBytes += bytes;
+				if(currentUsed == 0 && bytes > 0)
+					_holders++;
+				granted = true;
 			}
-			if(updates != null)
-				applyTargetUpdates(updates);
-			notifyReservationWaiters();
+			usedAfter = _usedBytes;
+			updateMode();
 		}
-		finally {
-			Statistics.accumulateOOCMemoryReclaimTime(System.nanoTime() - nanos);
-			if(shouldRetryReclaim())
-				RECLAIM_EXECUTOR.schedule(this::runReclaim, RECLAIM_RETRY_DELAY_MS, TimeUnit.MILLISECONDS);
-			else {
-				_reclaimRunning.set(false);
-				if(shouldRetryReclaim() && _reclaimRunning.compareAndSet(false, true))
-					RECLAIM_EXECUTOR.execute(this::runReclaim);
-			}
+		if(DMLScript.OOC_STATISTICS && bytes > 0) {
+			if(granted)
+				Statistics.maxOOCOperatorBytes(usedAfter);
+			else
+				Statistics.incrementOOCBrokerRejection();
+		}
+		return granted;
+	}
+
+	boolean free(SyncMemoryAllowance allowance, long bytes, boolean releaseHolder, boolean destroy) {
+		synchronized(this) {
+			_usedBytes -= bytes;
+			if(releaseHolder)
+				_holders--;
+			if(destroy)
+				_allowances.remove(allowance);
+			boolean modeChanged = updateMode();
+			return bytes > 0 || modeChanged || destroy;
 		}
 	}
 
-	private boolean shouldRetryReclaim() {
-		if(!hasReclaimPressure())
-			return false;
-		for(MemoryAllowance allowance : _allowances) {
-			if(allowance instanceof SyncMemoryAllowance sync && sync.hasReservationWaiters())
-				return true;
+	void onAllowanceShutdown(SyncMemoryAllowance allowance, long releaseBytes, boolean releaseHolder, boolean destroy) {
+		synchronized(this) {
+			_usedBytes -= releaseBytes;
+			if(releaseHolder)
+				_holders--;
+			if(destroy)
+				_allowances.remove(allowance);
+			updateMode();
 		}
-		return false;
+		_waitingAllowances.remove(allowance);
 	}
 
-	private synchronized boolean hasReclaimPressure() {
-		return _usedBytes >= _allowedBytes * RECLAIM_PRESSURE;
+	void markWaiting(SyncMemoryAllowance allowance) {
+		_waitingAllowances.add(allowance);
 	}
 
-	private List<TargetUpdate> rebalance(boolean force) {
+	void clearWaiting(SyncMemoryAllowance allowance) {
+		_waitingAllowances.remove(allowance);
+	}
+
+	void notifyReservationWaiters() {
+		if(_waitingAllowances.isEmpty())
+			return;
+		for(SyncMemoryAllowance sync : _waitingAllowances)
+			sync.onBrokerMemoryAvailable();
+	}
+
+	private boolean updateMode() {
 		long free = _allowedBytes - _usedBytes;
-		if(force)
-			_brokerMode = null;
-		if(free > _allowedBytes / 5)
-			return switchBrokerMode(BrokerMode.RELAXED);
-		else
-			return switchBrokerMode(BrokerMode.STRICT);
-	}
-
-	private List<TargetUpdate> rebalanceAfterFree() {
-		long free = _allowedBytes - _usedBytes;
-		if(_brokerMode == BrokerMode.RELAXED && free > _allowedBytes / 5)
-			return rebalanceToRelaxed();
-		return rebalance(false);
-	}
-
-	private List<TargetUpdate> switchBrokerMode(BrokerMode newMode) {
+		BrokerMode newMode = free > _strictFreeBytes ? BrokerMode.RELAXED : BrokerMode.STRICT;
 		if(newMode == _brokerMode)
-			return null;
-		List<TargetUpdate> updates = switch(newMode) {
-			case STRICT -> rebalanceToStrict();
-			case RELAXED -> rebalanceToRelaxed();
-			default -> throw new IllegalStateException("Unsupported broker mode " + newMode);
-		};
+			return false;
+		if(DMLScript.OOC_STATISTICS && newMode == BrokerMode.STRICT)
+			Statistics.enterOOCBrokerStrictMode();
+		else if(DMLScript.OOC_STATISTICS && _brokerMode == BrokerMode.STRICT)
+			Statistics.exitOOCBrokerStrictMode();
 		_brokerMode = newMode;
-		return updates;
+		return true;
 	}
 
-	private List<TargetUpdate> rebalanceToStrict() {
-		List<TargetUpdate> updates = new ArrayList<>();
-		long share = getEqualShare();
-		for(MemoryAllowance allowance : _allowances) {
-			if(allowance.isShutdown())
-				continue;
-			if(allowance.getUsedMemory() > share) {
-				updates.add(new TargetUpdate(allowance,
-					Math.min(allowance.getTargetMemory(), share + (long) ((allowance.getUsedMemory() - share) * 0.9))));
-			}
-		}
-		return updates;
+	/**
+	 * The fair share caps how far one allowance may run ahead of the others in STRICT mode.
+	 */
+	private long getFairShareFloored(long taskBytes) {
+		long equal = _allowedBytes / Math.max(1, _holders);
+		long floor = taskBytes > Long.MAX_VALUE / 2 ? Long.MAX_VALUE : 2L * taskBytes;
+		return Math.min(_allowedBytes, Math.max(equal, floor));
 	}
 
-	private List<TargetUpdate> rebalanceToRelaxed() {
-		List<TargetUpdate> updates = new ArrayList<>();
-		long free = _allowedBytes - _usedBytes;
-		for(MemoryAllowance allowance : _allowances) {
-			if(allowance.isShutdown())
-				continue;
-			updates.add(new TargetUpdate(allowance, allowance.getGrantedMemory() + free));
-		}
-		return updates;
+	private static long brokerBytes() {
+		DMLConfig conf = ConfigurationManager.getDMLConfig();
+		long heap = Runtime.getRuntime().maxMemory();
+		long max = conf.getLongValue(DMLConfig.OOC_MEM_BROKER_MAX);
+		long bytes = Math.max(MIN_BROKER_BYTES, (long) (heap * conf.getDoubleValue(DMLConfig.OOC_MEM_BROKER_FRACTION)));
+		return max < 0 ? bytes : Math.min(bytes, Math.max(MIN_BROKER_BYTES, max));
 	}
 
-	private long getEqualShare() {
-		int active = 0;
-		for(MemoryAllowance allowance : _allowances)
-			if(!allowance.isShutdown())
-				active++;
-		return active == 0 ? _allowedBytes : _allowedBytes / active;
-	}
-
-	private void notifyReservationWaiters() {
-		for(MemoryAllowance allowance : _allowances) {
-			if(allowance instanceof SyncMemoryAllowance sync)
-				sync.onBrokerMemoryAvailable();
-		}
-	}
-
-	private static void applyTargetUpdates(List<TargetUpdate> updates) {
-		for(TargetUpdate update : updates)
-			update._allowance.setTargetMemory(update._target);
+	private enum BrokerMode {
+		RELAXED, STRICT
 	}
 }

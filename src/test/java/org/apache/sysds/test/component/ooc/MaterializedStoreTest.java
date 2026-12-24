@@ -65,12 +65,9 @@ public class MaterializedStoreTest {
 	@Before
 	public void setUp() {
 		_broker = new GlobalMemoryBroker(1_000_000_000);
-		_producer = new SyncMemoryAllowance(_broker);
-		_materializerAllowance = new SyncMemoryAllowance(_broker);
-		_readerAllowance = new SyncMemoryAllowance(_broker);
-		_producer.setTargetMemory(MEMORY_LIMIT);
-		_materializerAllowance.setTargetMemory(MEMORY_LIMIT);
-		_readerAllowance.setTargetMemory(MEMORY_LIMIT);
+		_producer = new SyncMemoryAllowance(_broker, MEMORY_LIMIT);
+		_materializerAllowance = new SyncMemoryAllowance(_broker, MEMORY_LIMIT);
+		_readerAllowance = new SyncMemoryAllowance(_broker, MEMORY_LIMIT);
 		_cache = new OOCCacheImpl(new OOCCacheTestUtils.RecordingOOCIOHandler(), MEMORY_LIMIT, MEMORY_LIMIT);
 		_store = new MaterializedStore<>(_cache, OOCCacheManager.nextStreamId());
 	}
@@ -79,9 +76,9 @@ public class MaterializedStoreTest {
 	public void tearDown() {
 		_store.close();
 		_cache.shutdown();
-		_producer.destroy();
-		_materializerAllowance.destroy();
-		_readerAllowance.destroy();
+		_producer.shutdown();
+		_materializerAllowance.shutdown();
+		_readerAllowance.shutdown();
 	}
 
 	@Test
@@ -177,9 +174,8 @@ public class MaterializedStoreTest {
 		materializer.accept(OOCStream.eos(null));
 		materializer.completion().get(WAIT_SECONDS, TimeUnit.SECONDS);
 
-		_readerAllowance.destroy();
+		_readerAllowance.shutdown();
 		_readerAllowance = new SyncMemoryAllowance(_broker, TILE_BYTES);
-		_readerAllowance.setTargetMemory(TILE_BYTES);
 		OrderedMaterializedStoreReader<IndexedMatrixValue> reader = _store.openReader(new SequentialAccessPattern(2),
 			_readerAllowance, 2, false);
 		_store.sealReaders();
@@ -209,9 +205,8 @@ public class MaterializedStoreTest {
 		materializer.accept(OOCStream.eos(null));
 		materializer.completion().get(WAIT_SECONDS, TimeUnit.SECONDS);
 
-		_readerAllowance.destroy();
+		_readerAllowance.shutdown();
 		_readerAllowance = new SyncMemoryAllowance(_broker, largeBytes);
-		_readerAllowance.setTargetMemory(largeBytes);
 		long heldBytes = largeBytes - TILE_BYTES;
 		_readerAllowance.reserveBlocking(heldBytes);
 		OrderedMaterializedStoreReader<IndexedMatrixValue> reader = _store.openReader(new SequentialAccessPattern(2),

@@ -62,9 +62,9 @@ public class OOCCacheImplTest {
 		if(_cache != null)
 			_cache.shutdown();
 		if(_producer != null)
-			_producer.destroy();
+			_producer.shutdown();
 		if(_reader != null)
-			_reader.destroy();
+			_reader.shutdown();
 	}
 
 	@Test

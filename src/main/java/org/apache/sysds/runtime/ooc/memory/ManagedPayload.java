@@ -61,8 +61,4 @@ public final class ManagedPayload<T> {
 		if(_transferred.compareAndSet(false, true) && _bytes > 0)
 			_owner.release(_bytes);
 	}
-
-	public boolean isTransferred() {
-		return _transferred.get();
-	}
 }

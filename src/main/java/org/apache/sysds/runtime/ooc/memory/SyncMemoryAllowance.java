@@ -19,54 +19,84 @@
 
 package org.apache.sysds.runtime.ooc.memory;
 
-import org.apache.sysds.runtime.DMLRuntimeException;
-import org.apache.sysds.runtime.ooc.cache.OOCFuture;
-
 import java.util.Queue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
 
+import org.apache.sysds.api.DMLScript;
+import org.apache.sysds.conf.ConfigurationManager;
+import org.apache.sysds.conf.DMLConfig;
+import org.apache.sysds.runtime.DMLRuntimeException;
+import org.apache.sysds.runtime.ooc.util.SerialRunner;
+import org.apache.sysds.utils.Statistics;
+import org.apache.sysds.utils.stats.InfrastructureAnalyzer;
+
+/**
+ * Per-operator memory allowance over a {@link GlobalMemoryBroker} tracking:
+ * <ul>
+ * <li>{@code _usedBytes}: broker-backed bytes currently held (active task memory + undelivered resident output).</li>
+ * <li>{@code _undeliveredBytes}: subset of {@code _usedBytes} belonging to closed task budgets awaiting consumers.</li>
+ * <li>{@code _parkedBytes}: off-broker deferred backpressure credits (parked handles).</li>
+ * </ul>
+ * Active task memory is {@code max(0, _usedBytes - _undeliveredBytes)}; total backpressure credit is
+ * {@code _undeliveredBytes + _parkedBytes}; per-operator footprint {@code _usedBytes + _parkedBytes} is bounded by
+ * {@code _consumptionLimit}. An optional permanent {@code _floorBytes} is pre-reserved on the broker at construction
+ * so dedicated loaders always make forward progress under broker contention.
+ */
 public class SyncMemoryAllowance implements MemoryAllowance {
-	private static final long RELEASE_TRIM_BUFFER_BYTES = 20_000_000L;
-
-	protected final MemoryBroker _broker;
-	protected final long _consumptionLimit;
-	protected final long _minimumOperatingBytes;
-	protected volatile long _usedBytes;
-	protected volatile long _grantedBytes;
-	protected volatile long _targetBytes;
-	protected volatile boolean _shutdown;
-	protected volatile boolean _destroyed;
+	private final GlobalMemoryBroker _broker;
+	private final long _activeTaskShare;
+	private final boolean _limitPassive;
+	private final long _consumptionLimit;
+	private final long _floorBytes;
 	private final Queue<ReservationWaiter> _reservationWaiters;
-	private boolean _drainingReservationWaiters;
-	private boolean _reservationDrainRequested;
+	private final Queue<ReservationWaiter> _taskWaiters;
+	private final SerialRunner _reservationDrainer;
 
-	public SyncMemoryAllowance(MemoryBroker broker) {
-		this(broker, Long.MAX_VALUE);
+	private volatile long _usedBytes;
+	private volatile long _undeliveredBytes;
+	private volatile long _parkedBytes;
+	private volatile boolean _shutdown;
+	private volatile boolean _destroyed;
+
+	private long _reportedActive;
+
+	public SyncMemoryAllowance(GlobalMemoryBroker broker) {
+		this(broker, Long.MAX_VALUE, 0);
 	}
 
-	public SyncMemoryAllowance(MemoryBroker broker, long consumptionLimit) {
+	public SyncMemoryAllowance(GlobalMemoryBroker broker, long consumptionLimit) {
 		this(broker, consumptionLimit, 0);
 	}
 
-	public SyncMemoryAllowance(MemoryBroker broker, long consumptionLimit, long minimumOperatingBytes) {
+	public SyncMemoryAllowance(GlobalMemoryBroker broker, long consumptionLimit, long floorBytes) {
 		if(consumptionLimit < 0)
 			throw new IllegalArgumentException("Consumption limit must not be negative: " + consumptionLimit);
-		if(minimumOperatingBytes < 0)
-			throw new IllegalArgumentException(
-				"Minimum operating memory must not be negative: " + minimumOperatingBytes);
+		if(floorBytes < 0)
+			throw new IllegalArgumentException("Floor bytes must not be negative: " + floorBytes);
 		_broker = broker;
-		_consumptionLimit = consumptionLimit;
-		_minimumOperatingBytes = Math.min(minimumOperatingBytes, consumptionLimit);
-		_usedBytes = 0;
-		_grantedBytes = 0;
-		_targetBytes = 0;
-		_shutdown = false;
-		_destroyed = false;
+		int share = ConfigurationManager.getDMLConfig().getIntValue(DMLConfig.OOC_MEM_TASK_SHARE);
+		_activeTaskShare = broker == GlobalMemoryBroker.get() && share > 0 ?
+			GlobalMemoryBroker.get().getAllowedMemory() / share : Long.MAX_VALUE;
+		_limitPassive = ConfigurationManager.getDMLConfig().getBooleanValue(DMLConfig.OOC_MEM_BACKPRESSURE);
+		_consumptionLimit = Math.min(consumptionLimit, broker.getAllowedMemory());
+		_floorBytes = Math.min(floorBytes, _consumptionLimit);
 		_reservationWaiters = new ConcurrentLinkedQueue<>();
-		_drainingReservationWaiters = false;
-		_reservationDrainRequested = false;
+		_taskWaiters = new ConcurrentLinkedQueue<>();
+		_reservationDrainer = new SerialRunner(this::drainAllWaiters);
+		if(_floorBytes > 0)
+			broker.reserveFloor(_floorBytes);
 		broker.attachAllowance(this);
+	}
+
+	@Override
+	public long getConsumptionLimit() {
+		return _consumptionLimit;
+	}
+
+	public long getFloorMemory() {
+		return _floorBytes;
 	}
 
 	@Override
@@ -74,44 +104,34 @@ public class SyncMemoryAllowance implements MemoryAllowance {
 		if(bytes < 0)
 			throw new IllegalArgumentException("Cannot reserve negative bytes: " + bytes);
 		if(bytes > _consumptionLimit)
-			throw new IllegalArgumentException("Cannot reserve more memory than the consumption limit");
-		long minRequest;
-		long maxRequest;
+			throw new IllegalArgumentException(
+				"Cannot reserve " + bytes + " bytes with a consumption limit of " + _consumptionLimit);
 		synchronized(this) {
-			if(_shutdown || _destroyed)
+			if(_shutdown || _destroyed || _usedBytes + _parkedBytes + bytes > _consumptionLimit)
 				return false;
-			if(_usedBytes + bytes <= _grantedBytes && _usedBytes + bytes <= _targetBytes) {
+			if(bytes == 0)
+				return true;
+			long prevAbove = Math.max(0L, _usedBytes - _floorBytes);
+			long nextAbove = Math.max(0L, (_usedBytes + bytes) - _floorBytes);
+			long extra = nextAbove - prevAbove;
+			if(extra == 0) {
 				_usedBytes += bytes;
+				reportActiveLocked();
 				return true;
 			}
-			if(_usedBytes + bytes > _targetBytes)
+			if(!_broker.tryAllocate(prevAbove, extra))
 				return false;
-			minRequest = _usedBytes + bytes - _grantedBytes;
-			maxRequest = Math.max(minRequest, Math.max(_grantedBytes, bytes) * 2);
+			_usedBytes += bytes;
+			reportActiveLocked();
+			return true;
 		}
+	}
 
-		long granted = _broker.requestMemory(this, minRequest, maxRequest);
-		long refund = 0;
-		boolean success = false;
-		boolean drainWaiters = false;
-		synchronized(this) {
-			if(_shutdown || _destroyed)
-				refund = granted;
-			else {
-				_grantedBytes += granted;
-				if(_usedBytes + bytes <= _targetBytes && _usedBytes + bytes <= _grantedBytes) {
-					_usedBytes += bytes;
-					success = true;
-				}
-				drainWaiters = success && !_reservationWaiters.isEmpty();
-				notifyAll();
-			}
-		}
-		if(refund > 0)
-			_broker.freeMemory(this, refund);
-		if(drainWaiters)
-			requestReservationDrain();
-		return success;
+	@Override
+	public boolean tryReserveTask(long bytes) {
+		if(bytes < 0)
+			throw new IllegalArgumentException("Cannot reserve negative bytes: " + bytes);
+		return bytes == 0 || canAdmitTask(bytes, true) && tryReserve(bytes);
 	}
 
 	@Override
@@ -129,80 +149,44 @@ public class SyncMemoryAllowance implements MemoryAllowance {
 	}
 
 	@Override
-	public OOCFuture<Void> reserveAsync(long bytes) {
-		if(bytes < 0)
-			throw new IllegalArgumentException("Cannot reserve negative bytes: " + bytes);
-		if(bytes == 0)
-			return OOCFuture.completed(null);
-		if(bytes > _consumptionLimit)
-			return OOCFuture
-				.failed(new IllegalArgumentException("Cannot reserve more memory than the consumption limit"));
-		if(_shutdown || _destroyed)
-			return OOCFuture.failed(new IllegalStateException("Cannot reserve memory on closed allowance."));
-		if(_reservationWaiters.isEmpty() && tryReserve(bytes))
-			return OOCFuture.completed(null);
-		OOCFuture<Void> future = new OOCFuture<>();
-		ReservationWaiter waiter = new ReservationWaiter(bytes, future);
-		_reservationWaiters.add(waiter);
-		if((_shutdown || _destroyed) && _reservationWaiters.remove(waiter)) {
-			future.completeExceptionally(new IllegalStateException("Cannot reserve memory on closed allowance."));
-			return future;
-		}
-		requestReservationDrain();
-		if(!future.isDone())
-			_broker.reservationBlocked(this, bytes);
-		return future;
+	public CompletableFuture<Void> reserveAsync(long bytes) {
+		return reserveAsyncInternal(bytes, false);
+	}
+
+	@Override
+	public CompletableFuture<Void> reserveTaskAsync(long bytes) {
+		return reserveAsyncInternal(bytes, true);
 	}
 
 	@Override
 	public void release(long bytes) {
-		long freedMemory = 0;
-		long destroyFreedMemory = 0;
-		boolean destroy = false;
-		boolean drainWaiters;
+		if(bytes < 0)
+			throw new IllegalArgumentException("Cannot release negative bytes: " + bytes);
+		boolean notifyBroker;
+		boolean drainSelf;
 		synchronized(this) {
-			if(bytes < 0)
-				throw new IllegalArgumentException("Cannot release negative bytes: " + bytes);
 			if(_usedBytes < bytes) {
 				throw new IllegalArgumentException("Memory allowance underflow in " + getClass().getSimpleName()
-					+ ": release=" + bytes + ", used=" + _usedBytes + ", granted=" + _grantedBytes + ", target="
-					+ _targetBytes + ", shutdown=" + _shutdown + ", destroyed=" + _destroyed);
+					+ ": release=" + bytes + ", used=" + _usedBytes + ", limit=" + _consumptionLimit
+					+ ", shutdown=" + _shutdown + ", destroyed=" + _destroyed);
 			}
+			long prevAbove = Math.max(0L, _usedBytes - _floorBytes);
 			_usedBytes -= bytes;
-			if(_shutdown) {
-				long oldGrantedBytes = _grantedBytes;
-				_grantedBytes = _usedBytes;
-				if(_grantedBytes < 0) {
-					throw new IllegalArgumentException("Granted memory underflow in " + getClass().getSimpleName()
-						+ ": granted=" + _grantedBytes + ", used=" + _usedBytes + ", released=" + bytes);
-				}
-				if(_usedBytes == 0) {
-					_destroyed = true;
-					destroy = true;
-					destroyFreedMemory = oldGrantedBytes;
-				}
-				else {
-					freedMemory = oldGrantedBytes - _grantedBytes;
-				}
+			long nextAbove = Math.max(0L, _usedBytes - _floorBytes);
+			long brokerFree = prevAbove - nextAbove;
+			boolean releaseHolder = !_shutdown && prevAbove > 0 && nextAbove == 0;
+			boolean destroy = _shutdown && _usedBytes == 0 && !_destroyed;
+			if(destroy) {
+				_destroyed = true;
+				brokerFree += _floorBytes;
 			}
-			else if(_grantedBytes > _targetBytes) {
-				long oldGrantedBytes = _grantedBytes;
-				_grantedBytes = Math.max(_usedBytes, _targetBytes);
-				freedMemory = oldGrantedBytes - _grantedBytes;
-			}
-			else if(_usedBytes * 3 < _grantedBytes * 2) {
-				long oldGrantedBytes = _grantedBytes;
-				_grantedBytes = Math.max(_usedBytes, Math.min(_grantedBytes, _usedBytes + RELEASE_TRIM_BUFFER_BYTES));
-				freedMemory = oldGrantedBytes - _grantedBytes;
-			}
-			drainWaiters = !_reservationWaiters.isEmpty() && !_shutdown && !_destroyed;
-			notifyAll();
+			reportActiveLocked();
+			notifyBroker = _broker.free(this, brokerFree, releaseHolder, destroy);
+			drainSelf = canWakeWaiterLocked();
 		}
-		if(destroy)
-			_broker.destroyAllowance(this, destroyFreedMemory);
-		else if(freedMemory > 0)
-			_broker.freeMemory(this, freedMemory);
-		if(drainWaiters)
+		if(notifyBroker)
+			_broker.notifyReservationWaiters();
+		if(drainSelf)
 			requestReservationDrain();
 	}
 
@@ -212,80 +196,117 @@ public class SyncMemoryAllowance implements MemoryAllowance {
 	}
 
 	@Override
-	public long getGrantedMemory() {
-		return _grantedBytes;
-	}
-
-	@Override
-	public long getTargetMemory() {
-		return _targetBytes;
-	}
-
-	@Override
-	public void setTargetMemory(long targetMemory) {
-		if(targetMemory < 0)
-			throw new IllegalArgumentException("Target memory must not be negative: " + targetMemory);
-		long freedMemory = 0;
-		boolean drainWaiters = false;
+	public void addPassiveMemory(long bytes) {
+		if(bytes < 0)
+			throw new IllegalArgumentException("Cannot add negative passive memory: " + bytes);
+		if(bytes == 0)
+			return;
+		boolean drain;
 		synchronized(this) {
-			if(_shutdown || _destroyed)
-				return;
-			_targetBytes = Math.min(Math.max(targetMemory, _minimumOperatingBytes), _consumptionLimit);
-			if(_grantedBytes > _targetBytes) {
-				long oldGrantedBytes = _grantedBytes;
-				_grantedBytes = Math.max(_usedBytes, _targetBytes);
-				freedMemory = oldGrantedBytes - _grantedBytes;
-			}
-			drainWaiters = !_reservationWaiters.isEmpty();
-			notifyAll();
+			_undeliveredBytes += bytes;
+			reportActiveLocked();
+			drain = canWakeWaiterLocked();
 		}
-		if(freedMemory > 0)
-			_broker.freeMemory(this, freedMemory);
-		if(drainWaiters)
+		// A finished task turns its output passive: waiting tasks may now fit the active bound.
+		if(drain)
 			requestReservationDrain();
 	}
 
 	@Override
-	public synchronized long reclaimUnused() {
-		if(_shutdown || _destroyed || _grantedBytes <= _usedBytes)
-			return 0;
-		long reclaimed = _grantedBytes - _usedBytes;
-		_grantedBytes = _usedBytes;
-		notifyAll();
-		return reclaimed;
+	public void removePassiveMemory(long bytes) {
+		if(bytes < 0)
+			throw new IllegalArgumentException("Cannot remove negative passive memory: " + bytes);
+		if(bytes == 0)
+			return;
+		boolean drain;
+		synchronized(this) {
+			// Signed delta: a consumer may release a closed budget's output before close() adds it.
+			_undeliveredBytes -= bytes;
+			reportActiveLocked();
+			drain = canWakeWaiterLocked();
+		}
+		if(drain)
+			requestReservationDrain();
+	}
+
+	@Override
+	public long getPassiveMemory() {
+		return Math.max(0, _undeliveredBytes) + _parkedBytes;
+	}
+
+	@Override
+	public void addParkedMemory(long bytes) {
+		if(bytes < 0)
+			throw new IllegalArgumentException("Parked memory must not be negative: " + bytes);
+		if(bytes == 0)
+			return;
+		synchronized(this) {
+			_parkedBytes += bytes;
+		}
+	}
+
+	@Override
+	public void removeParkedMemory(long bytes) {
+		if(bytes < 0)
+			throw new IllegalArgumentException("Parked memory must not be negative: " + bytes);
+		if(bytes == 0)
+			return;
+		boolean drain;
+		synchronized(this) {
+			if(bytes > _parkedBytes)
+				throw new IllegalArgumentException("Parked memory underflow: " + bytes + " / " + _parkedBytes);
+			_parkedBytes -= bytes;
+			drain = canWakeWaiterLocked();
+		}
+		if(drain)
+			requestReservationDrain();
+	}
+
+	@Override
+	public long getActiveMemory() {
+		return Math.max(0, _usedBytes - Math.max(0, _undeliveredBytes));
+	}
+
+	@Override
+	public GlobalMemoryBroker getBroker() {
+		return _broker;
 	}
 
 	@Override
 	public void shutdown() {
-		long freedMemory = 0;
-		long destroyFreedMemory = 0;
-		boolean destroy = false;
+		boolean releaseHolder;
+		boolean destroy;
 		synchronized(this) {
 			if(_shutdown || _destroyed)
 				return;
 			_shutdown = true;
-			long oldGrantedBytes = _grantedBytes;
-			_grantedBytes = _usedBytes;
-			_targetBytes = 0;
-			if(_usedBytes == 0) {
+			releaseHolder = _usedBytes > _floorBytes;
+			destroy = _usedBytes == 0;
+			long releaseBytes = destroy ? _floorBytes : 0L;
+			if(destroy) {
 				_destroyed = true;
-				destroy = true;
-				destroyFreedMemory = oldGrantedBytes;
+				reportActiveLocked();
 			}
-			else {
-				freedMemory = oldGrantedBytes - _grantedBytes;
-			}
-			notifyAll();
+			_broker.onAllowanceShutdown(this, releaseBytes, releaseHolder, destroy);
 		}
-		_broker.shutdownAllowance(this);
-		if(destroy)
-			_broker.destroyAllowance(this, destroyFreedMemory);
-		else if(freedMemory > 0)
-			_broker.freeMemory(this, freedMemory);
 		IllegalStateException ex = new IllegalStateException("Cannot reserve memory on closed allowance.");
 		ReservationWaiter waiter;
 		while((waiter = _reservationWaiters.poll()) != null)
 			waiter.future.completeExceptionally(ex);
+		while((waiter = _taskWaiters.poll()) != null)
+			waiter.future.completeExceptionally(ex);
+		_broker.notifyReservationWaiters();
+	}
+
+	@Override
+	public String debugState() {
+		synchronized(this) {
+			return "id=" + System.identityHashCode(this) + " used=" + _usedBytes
+				+ " passive=" + getPassiveMemory() + " parked=" + _parkedBytes + " limit=" + _consumptionLimit
+				+ (_floorBytes > 0 ? " floor=" + _floorBytes : "")
+				+ " waiters=" + _reservationWaiters.size() + " taskWaiters=" + _taskWaiters.size()
+				+ (_shutdown ? " shutdown" : "");
+		}
 	}
 
 	@Override
@@ -294,77 +315,117 @@ public class SyncMemoryAllowance implements MemoryAllowance {
 	}
 
 	void onBrokerMemoryAvailable() {
-		boolean drainWaiters;
-		synchronized(this) {
-			drainWaiters = !_reservationWaiters.isEmpty() && !_shutdown && !_destroyed;
-			notifyAll();
-		}
-		if(drainWaiters)
+		if(hasReservationWaiters() && !_shutdown && !_destroyed)
 			requestReservationDrain();
 	}
 
 	boolean hasReservationWaiters() {
-		return !_reservationWaiters.isEmpty();
+		return !_reservationWaiters.isEmpty() || !_taskWaiters.isEmpty();
+	}
+
+	private CompletableFuture<Void> reserveAsyncInternal(long bytes, boolean task) {
+		if(bytes < 0)
+			throw new IllegalArgumentException("Cannot reserve negative bytes: " + bytes);
+		if(bytes == 0)
+			return CompletableFuture.completedFuture(null);
+		if(bytes > _consumptionLimit)
+			return CompletableFuture.failedFuture(new IllegalArgumentException(
+				"Cannot reserve " + bytes + " bytes with a consumption limit of " + _consumptionLimit));
+		if(_shutdown || _destroyed)
+			return CompletableFuture.failedFuture(new IllegalStateException("Cannot reserve memory on closed allowance."));
+		if(_reservationWaiters.isEmpty() && (!task || _taskWaiters.isEmpty())
+			&& (task ? tryReserveTask(bytes) : tryReserve(bytes)))
+			return CompletableFuture.completedFuture(null);
+		Queue<ReservationWaiter> queue = task ? _taskWaiters : _reservationWaiters;
+		CompletableFuture<Void> future = new CompletableFuture<>();
+		ReservationWaiter waiter = new ReservationWaiter(bytes, future);
+		queue.add(waiter);
+		if((_shutdown || _destroyed) && queue.remove(waiter)) {
+			future.completeExceptionally(new IllegalStateException("Cannot reserve memory on closed allowance."));
+			return future;
+		}
+		requestReservationDrain();
+		return future;
+	}
+
+	private boolean canWakeWaiterLocked() {
+		if(_shutdown || _destroyed)
+			return false;
+		if(!_reservationWaiters.isEmpty())
+			return true;
+		ReservationWaiter waiter = _taskWaiters.peek();
+		return waiter != null && canAdmitTask(waiter.bytes, false);
 	}
 
 	private void requestReservationDrain() {
-		synchronized(this) {
-			_reservationDrainRequested = true;
-			if(_drainingReservationWaiters)
-				return;
-			_drainingReservationWaiters = true;
-		}
-		try {
-			while(true) {
-				synchronized(this) {
-					_reservationDrainRequested = false;
-				}
-				drainReservationWaitersOnce();
-				synchronized(this) {
-					if(!_reservationDrainRequested) {
-						_drainingReservationWaiters = false;
-						return;
-					}
-				}
-			}
-		}
-		catch(RuntimeException | Error t) {
-			synchronized(this) {
-				_drainingReservationWaiters = false;
-			}
-			throw t;
-		}
+		_reservationDrainer.run();
 	}
 
-	private void drainReservationWaitersOnce() {
+	private void drainAllWaiters() {
+		boolean brokerBlocked = drainWaitersOnce(_reservationWaiters, false);
+		if(!brokerBlocked)
+			brokerBlocked = drainWaitersOnce(_taskWaiters, true);
+		if(!brokerBlocked)
+			_broker.clearWaiting(this);
+	}
+
+	private boolean drainWaitersOnce(Queue<ReservationWaiter> queue, boolean task) {
 		while(true) {
-			if(_shutdown || _destroyed)
-				return;
-			ReservationWaiter waiter = _reservationWaiters.peek();
-			if(waiter == null)
-				return;
+			if(_shutdown || _destroyed || (task && !_reservationWaiters.isEmpty()))
+				return false;
+			ReservationWaiter waiter = queue.peek();
+			if(waiter == null || (task && !canAdmitTask(waiter.bytes, true)))
+				return false;
 			boolean admitted;
 			try {
 				admitted = tryReserve(waiter.bytes);
+				if(!admitted) {
+					// Register before rechecking so a concurrent release cannot slip between miss and markWaiting.
+					_broker.markWaiting(this);
+					admitted = tryReserve(waiter.bytes);
+				}
 			}
 			catch(Throwable t) {
-				removeReservationWaiter(waiter);
+				queue.remove(waiter);
 				waiter.future.completeExceptionally(t);
 				continue;
 			}
 			if(!admitted)
-				return;
-			if(removeReservationWaiter(waiter))
+				return true;
+			if(queue.remove(waiter))
 				waiter.future.complete(null);
 			else
 				release(waiter.bytes);
 		}
 	}
 
-	private boolean removeReservationWaiter(ReservationWaiter waiter) {
-		return _reservationWaiters.remove(waiter);
+	private boolean canAdmitTask(long bytes, boolean countRefusal) {
+		long parallelism = InfrastructureAnalyzer.getLocalParallelism();
+		long active = getActiveMemory();
+		// One task per worker plus 2 queued lookahead tasks, and at most a share of the broker (at least two tasks).
+		long activeLimit = saturatedMultiply(parallelism + 2, bytes);
+		activeLimit = Math.min(activeLimit, Math.max(saturatedMultiply(2, bytes), _activeTaskShare));
+		if(active > activeLimit - bytes)
+			return false;
+		if(!_limitPassive || getPassiveMemory() < saturatedMultiply(2, Math.max(active, bytes)))
+			return true;
+		if(countRefusal && DMLScript.OOC_STATISTICS)
+			Statistics.incrementOOCBackpressureRefusal();
+		return false;
 	}
 
-	private record ReservationWaiter(long bytes, OOCFuture<Void> future) {
+	private void reportActiveLocked() {
+		long active = _destroyed ? 0 : getActiveMemory();
+		if(active != _reportedActive) {
+			_broker.addActiveMemory(active - _reportedActive, (active > 0 ? 1 : 0) - (_reportedActive > 0 ? 1 : 0));
+			_reportedActive = active;
+		}
+	}
+
+	private static long saturatedMultiply(long left, long right) {
+		return left == 0 || right <= Long.MAX_VALUE / left ? left * right : Long.MAX_VALUE;
+	}
+
+	private record ReservationWaiter(long bytes, CompletableFuture<Void> future) {
 	}
 }

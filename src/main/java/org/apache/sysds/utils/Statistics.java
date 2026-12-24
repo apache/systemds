@@ -39,6 +39,7 @@ import org.apache.sysds.runtime.meta.DataCharacteristics;
 import org.apache.sysds.runtime.lineage.LineageCacheStatistics;
 import org.apache.sysds.runtime.lineage.LineageItem;
 import org.apache.sysds.runtime.lineage.LineageItemUtils;
+import org.apache.sysds.runtime.ooc.memory.GlobalMemoryBroker;
 import org.apache.sysds.utils.stats.CodegenStatistics;
 import org.apache.sysds.utils.stats.NGramBuilder;
 import org.apache.sysds.utils.stats.NativeStatistics;
@@ -233,9 +234,14 @@ public class Statistics
 	private static final LongAdder oocEvictionWriteCalls = new LongAdder();
 	private static final LongAdder oocEvictionWriteTimeNanos = new LongAdder();
 	private static final LongAdder oocEvictionWriteBytesSize = new LongAdder();
-	private static final LongAdder oocMemoryReclaimRuns = new LongAdder();
-	private static final LongAdder oocMemoryReclaimTime = new LongAdder();
-	private static final LongAdder oocMemoryReclaimBytes = new LongAdder();
+	private static final AtomicLong oocActiveTaskBytesPeak = new AtomicLong();
+	private static final AtomicLong oocActiveAllowancesPeak = new AtomicLong();
+	private static final LongAdder oocBackpressureRefusals = new LongAdder();
+	private static final AtomicLong oocGlobalOperatorBytesPeak = new AtomicLong();
+	private static final LongAdder oocGlobalBrokerRejections = new LongAdder();
+	private static final LongAdder oocGlobalBrokerStrictEntries = new LongAdder();
+	private static final LongAdder oocGlobalBrokerStrictTime = new LongAdder();
+	private static final AtomicLong oocGlobalBrokerStrictStart = new AtomicLong();
 	private static final AtomicLong oocStatsStartTime = new AtomicLong(System.nanoTime());
 
 	public static long getNoOfExecutedSPInst() {
@@ -365,9 +371,14 @@ public class Statistics
 		oocEvictionWriteCalls.reset();
 		oocEvictionWriteTimeNanos.reset();
 		oocEvictionWriteBytesSize.reset();
-		oocMemoryReclaimRuns.reset();
-		oocMemoryReclaimTime.reset();
-		oocMemoryReclaimBytes.reset();
+		oocActiveTaskBytesPeak.set(0);
+		oocActiveAllowancesPeak.set(0);
+		oocBackpressureRefusals.reset();
+		oocGlobalOperatorBytesPeak.set(0);
+		oocGlobalBrokerRejections.reset();
+		oocGlobalBrokerStrictEntries.reset();
+		oocGlobalBrokerStrictTime.reset();
+		oocGlobalBrokerStrictStart.set(0);
 		oocStatsStartTime.set(System.nanoTime());
 	}
 
@@ -487,16 +498,46 @@ public class Statistics
 		oocEvictionWriteBytesSize.add(bytes);
 	}
 
-	public static void incrementOOCMemoryReclaimRun() {
-		oocMemoryReclaimRuns.increment();
+	public static void incrementOOCBackpressureRefusal() {
+		oocBackpressureRefusals.increment();
 	}
 
-	public static void accumulateOOCMemoryReclaimTime(long nanos) {
-		oocMemoryReclaimTime.add(nanos);
+	public static long getOOCBackpressureRefusals() {
+		return oocBackpressureRefusals.longValue();
 	}
 
-	public static void accumulateOOCMemoryReclaimBytes(long bytes) {
-		oocMemoryReclaimBytes.add(bytes);
+	public static void maxOOCOperatorBytes(long bytes) {
+		updateMax(oocGlobalOperatorBytesPeak, bytes);
+	}
+
+	public static long getOOCGlobalOperatorBytesPeak() {
+		return oocGlobalOperatorBytesPeak.get();
+	}
+
+	public static void maxOOCActiveTasks(long bytes, long allowances) {
+		updateMax(oocActiveTaskBytesPeak, bytes);
+		updateMax(oocActiveAllowancesPeak, allowances);
+	}
+
+	private static void updateMax(AtomicLong peak, long value) {
+		long current = peak.get();
+		while(value > current && !peak.compareAndSet(current, value))
+			current = peak.get();
+	}
+
+	public static void incrementOOCBrokerRejection() {
+		oocGlobalBrokerRejections.increment();
+	}
+
+	public static void enterOOCBrokerStrictMode() {
+		oocGlobalBrokerStrictEntries.increment();
+		oocGlobalBrokerStrictStart.set(System.nanoTime());
+	}
+
+	public static void exitOOCBrokerStrictMode() {
+		long nanos = oocGlobalBrokerStrictStart.getAndSet(0);
+		if(nanos != 0)
+			oocGlobalBrokerStrictTime.add(System.nanoTime() - nanos);
 	}
 
 	public static String displayOOCEvictionStats() {
@@ -517,9 +558,23 @@ public class Statistics
 			oocLoadFromDiskCalls.longValue(), oocLoadFromDiskTimeNanos.longValue() / 1e9, oocLoadFromDiskBytesSize.longValue() / 1e9));
 		sb.append(String.format(Locale.US, "  evict writes:\t\t%d (time %.3f sec, %.3f GB)\n",
 			oocEvictionWriteCalls.longValue(), oocEvictionWriteTimeNanos.longValue() / 1e9, oocEvictionWriteBytesSize.longValue() / 1e9));
-		sb.append(String.format(Locale.US, "  reclaim runs:\t\t%d (time %.3f sec, %.3f GB)\n",
-			oocMemoryReclaimRuns.longValue(), oocMemoryReclaimTime.longValue() / 1e9,
-			oocMemoryReclaimBytes.longValue() / 1e9));
+		sb.append(String.format(Locale.US, "  backpressure refusals:\t%d (task admission checks refused for unconsumed output)\n",
+			oocBackpressureRefusals.longValue()));
+		sb.append(String.format(Locale.US, "  active tasks (peak):\t%.3f GB in %d allowances\n",
+			oocActiveTaskBytesPeak.get() / 1e9, oocActiveAllowancesPeak.get()));
+		GlobalMemoryBroker mainBroker = GlobalMemoryBroker.getIfInitialized();
+		long opCurrent = mainBroker == null ? 0 : mainBroker.getUsedMemory();
+		sb.append(String.format(Locale.US,
+			"  operator memory:\tpeak %.3f GB (current %.3f GB)\n",
+			oocGlobalOperatorBytesPeak.get() / 1e9, opCurrent / 1e9));
+		sb.append(String.format(Locale.US, "  broker rejections:\t%d\n", oocGlobalBrokerRejections.longValue()));
+		long now = System.nanoTime();
+		long globalStrict = oocGlobalBrokerStrictTime.longValue();
+		long globalStart = oocGlobalBrokerStrictStart.get();
+		if(globalStart != 0)
+			globalStrict += now - globalStart;
+		sb.append(String.format(Locale.US, "  broker strict:\t%d (time %.3f sec)\n",
+			oocGlobalBrokerStrictEntries.longValue(), globalStrict / 1e9));
 		return sb.toString();
 	}
 	

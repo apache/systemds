@@ -32,7 +32,8 @@ import org.apache.sysds.utils.stats.InfrastructureAnalyzer;
  * Benchmarks LibMatrixReorg.transpose for fixed input/output formats (dense or sparse) and prints CSV results.
  * <p>
  * Dispatched from {@link org.apache.sysds.performance.Main} (program id 1010).
- * Arguments: [reps] [warmup] [k], with k=-1 for all cores.
+ * Arguments: [reps] [warmup] [k] [sorted] [rows] [cols], with k=-1 for all cores, sorted=true to place all non-zeros
+ * first instead of randomly, and rows/cols to run a single shape.
  */
 public class TransposePerf {
 
@@ -48,7 +49,9 @@ public class TransposePerf {
 		}
 	}
 
-	private static final int[][] SHAPES = {{1000, 1000}, {2000, 2000}, {3000, 3000}};
+	private static final int[][] SHAPES = {{1000, 1000}, {2000, 2000}, {3000, 3000}, //
+		{4000000, 1}, {2000000, 2}, {400000, 10}, {200000, 20}, //
+		{1, 4000000}, {2, 2000000}, {10, 400000}, {20, 200000}};
 	private static final double[] SPARSITIES = {0.5, 0.4, 0.3, 0.2, 0.1, 0.05, 0.01, 0.001, 0.0001};
 	private static final Mode[] MODES = {Mode.DENSE_DENSE, Mode.DENSE_SPARSE, Mode.SPARSE_DENSE};
 
@@ -60,20 +63,21 @@ public class TransposePerf {
 		this.warmup = warmup;
 	}
 
-	public void sweep(int[][] shapes, double[] sparsities, Mode[] modes, int k) {
-		System.out.println("mode,rows,cols,sparsity,nnz,k,in_sparse,out_sparse,median_ms,p25_ms,p75_ms,min_ms");
+	public void sweep(int[][] shapes, double[] sparsities, Mode[] modes, int k, boolean sorted) {
+		System.out.println("mode,rows,cols,sparsity,nnz,k,sorted,is_default,median_ms,p25_ms,p75_ms,min_ms");
 		for(int[] shape : shapes)
 			for(double sp : sparsities) {
-				MatrixBlock base = TestUtils.generateTestMatrixBlock(shape[0], shape[1], -1, 1, sp, 7);
+				MatrixBlock base = sorted ? generateSorted(shape[0], shape[1], sp) : //
+					TestUtils.generateTestMatrixBlock(shape[0], shape[1], -1, 1, sp, 7);
 				for(Mode mode : modes) {
 					MatrixBlock in = new MatrixBlock();
 					in.copy(base, mode.sparseIn);
-					run(mode, in, k);
+					run(mode, in, k, sorted);
 				}
 			}
 	}
 
-	public void run(Mode mode, MatrixBlock in, int k) {
+	public void run(Mode mode, MatrixBlock in, int k, boolean sorted) {
 		final MatrixBlock[] out = new MatrixBlock[1];
 		TimingUtils.F f = () -> {
 			out[0] = new MatrixBlock(in.getNumColumns(), in.getNumRows(), mode.sparseOut);
@@ -96,8 +100,24 @@ public class TransposePerf {
 
 		System.out.printf(Locale.ROOT, "%s,%d,%d,%.2e,%d,%d,%b,%b,%.4f,%.4f,%.4f,%.4f%n",
 			mode, in.getNumRows(), in.getNumColumns(), in.getSparsity(), in.getNonZeros(), k,
-			in.isInSparseFormat(), out[0].isInSparseFormat(),
-			median, p25, p75, min);
+			sorted, isDefault(mode, in), median, p25, p75, min);
+	}
+
+	/** Checks if SystemDS would pick the formats of the given mode for this input and its transpose. */
+	private static boolean isDefault(Mode mode, MatrixBlock in) {
+		final int rows = in.getNumRows();
+		final int cols = in.getNumColumns();
+		final long nnz = in.getNonZeros();
+		return MatrixBlock.evalSparseFormatInMemory(rows, cols, nnz) == mode.sparseIn &&
+			MatrixBlock.evalSparseFormatInMemory(cols, rows, nnz) == mode.sparseOut;
+	}
+
+	private static MatrixBlock generateSorted(int rows, int cols, double sparsity) {
+		MatrixBlock ret = new MatrixBlock(rows, cols, false);
+		ret.allocateDenseBlock();
+		Arrays.fill(ret.getDenseBlockValues(), 0, (int) (sparsity * rows * cols), 1);
+		ret.recomputeNonZeros();
+		return ret;
 	}
 
 	public static void main(String[] args) {
@@ -106,6 +126,9 @@ public class TransposePerf {
 		int k = args.length > 3 ? Integer.parseInt(args[3]) : 1;
 		if(k == -1)
 			k = InfrastructureAnalyzer.getLocalParallelism();
-		new TransposePerf(reps, warmup).sweep(SHAPES, SPARSITIES, MODES, k);
+		boolean sorted = args.length > 4 && Boolean.parseBoolean(args[4]);
+		int[][] shapes = args.length > 6 ? //
+			new int[][] {{Integer.parseInt(args[5]), Integer.parseInt(args[6])}} : SHAPES;
+		new TransposePerf(reps, warmup).sweep(shapes, SPARSITIES, MODES, k, sorted);
 	}
 }

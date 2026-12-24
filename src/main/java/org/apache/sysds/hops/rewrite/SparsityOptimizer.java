@@ -19,9 +19,13 @@
 
 package org.apache.sysds.hops.rewrite;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import org.apache.commons.lang3.mutable.MutableInt;
@@ -44,7 +48,10 @@ import org.apache.sysds.hops.estim.EstimationUtils.EstimatorType;
 import org.apache.sysds.runtime.DMLRuntimeException;
 import org.apache.sysds.runtime.controlprogram.caching.MatrixObject;
 import org.apache.sysds.runtime.controlprogram.context.ExecutionContext;
+import org.apache.sysds.runtime.instructions.InstructionUtils;
+import org.apache.sysds.runtime.matrix.data.MatrixBlock;
 import org.apache.sysds.utils.Explain;
+import org.apache.sysds.utils.stats.InfrastructureAnalyzer;
 
 public class SparsityOptimizer {
 	protected static final Log LOG = LogFactory.getLog(SparsityOptimizer.class.getName());
@@ -300,15 +307,98 @@ public class SparsityOptimizer {
 		}
 	}
 
+	private MatrixBlock rComputeMMChain(Hop hop, List<MatrixBlock> leftToRightInputs) {
+		if(hop instanceof DataOp)
+			return leftToRightInputs.remove(0);
+		else if(HopRewriteUtils.isMatrixMultiply(hop)) {
+			int localParallelism = InfrastructureAnalyzer.getLocalParallelism();
+
+			Hop leftHop = hop.getInput(0);
+			Hop rightHop = hop.getInput(1);
+			MatrixBlock lhs = rComputeMMChain(leftHop, leftToRightInputs);
+			MatrixBlock rhs = rComputeMMChain(rightHop, leftToRightInputs);
+			return lhs.aggregateBinaryOperations(lhs, rhs,
+				InstructionUtils.getMatMultOperator(localParallelism));
+		}
+		throw new UnsupportedOperationException("Directly computing result is only supported " +
+			"for mm chain and its inputs yet.");
+	}
+
+	private MMNode[] precomputeLeafMMs(MMNode[] sketchArray, List<Hop> mmChain,
+		List<Hop> mmOperators, ExecutionContext ec) {
+
+		List<MMNode> sketchList = Arrays.asList(sketchArray);
+		List<MMNode> newSketchList = new ArrayList<MMNode>();
+		Collections.reverse(sketchList);
+		ArrayDeque<MMNode> rightToLeftInputNodes = new ArrayDeque<MMNode>(sketchList);
+		if(rightToLeftInputNodes.size() != mmChain.size())
+			throw new DMLRuntimeException("Input nodes and input hops must have the same length.");
+		int localParallelism = InfrastructureAnalyzer.getLocalParallelism();
+		EstimatorBasicAvg estimBA = new EstimatorBasicAvg();
+		for(int counter = mmOperators.size() - 1; counter >= 0; counter--) {
+			Hop mmOp = mmOperators.get(counter);
+			if(HopRewriteUtils.isMatrixMultiply(mmOp) && mmOp.getInput(0) instanceof DataOp &&
+				mmOp.getInput(1) instanceof DataOp) { // MM with both input data available in memory
+				MMNode rightNode = rightToLeftInputNodes.pop();
+				MMNode leftNode = rightToLeftInputNodes.pop();
+				if(estimBA.estim(leftNode, rightNode, OpCode.MM).getAvgSparsity() > NAIVE_THRESHOLD) {
+					// MM is dense: compute directly to obtain real sparsity of intermediate
+					String varname = StatementBlockRewriteRule.createCutVarName(false);
+					DataOp tRead = HopRewriteUtils.createTransientRead(varname, mmOp);
+					MatrixBlock lhs = leftNode.getData();
+					MatrixBlock rhs = rightNode.getData();
+					// execute matrix multiplication
+					MatrixBlock out = lhs.aggregateBinaryOperations(lhs, rhs,
+						InstructionUtils.getMatMultOperator(localParallelism));
+					// set result in symbol table
+					ec.setVariable(varname, ExecutionContext.createMatrixObject(out));
+					rightToLeftInputNodes.push(estimBA.getInputMMNode(out));
+					mmOperators.remove(counter);
+					mmChain.remove(rightToLeftInputNodes.size());
+					mmChain.set(rightToLeftInputNodes.size() - 1, tRead);
+					List<Hop> parents = mmOp.getParent();
+					for(int parentIdx = 0; parentIdx < parents.size(); parentIdx++) {
+						Hop parentHop = parents.get(parentIdx);
+						HopRewriteUtils.replaceChildReference(parentHop, mmOp, tRead);
+					}
+					LOG.trace("Directly computed leaf MM " + mmOp.getName() +
+						" and replaced by transient read " + tRead.getName());
+				}
+				else { // MM is sparse: leave MM for sparsity rewrites
+					newSketchList.add(rightNode);
+					newSketchList.add(leftNode);
+				}
+			}
+			else if(HopRewriteUtils.isMatrixMultiply(mmOp) && mmOp.getInput(0) instanceof DataOp ||
+				mmOp.getInput(1) instanceof DataOp) { // MM and only one input is available
+				newSketchList.add(rightToLeftInputNodes.pop()); // skip single available input
+			}
+		}
+		Collections.reverse(newSketchList);
+		return newSketchList.toArray(MMNode[]::new);
+	}
+
 	private boolean checkSparsityPotential(MMNode sketchArray[]) {
 		boolean potential = true;
-		// all inputs are sparse
+		// ALL inputs are sparse
 		potential &= Stream.of(sketchArray).allMatch(node -> node.getSparsityInformation() != null &&
 			node.getSparsityInformation().getAvgSparsity() < NAIVE_THRESHOLD);
 		// final result is sparse when estimated using basic average estimator
 		double decisionSparsity = (new EstimatorBasicAvg()).approximateMatrixMultChain(sketchArray);
 		LOG.trace("Decision sparsity estimate of MM Chain result is " + decisionSparsity);
 		potential &= decisionSparsity < NAIVE_THRESHOLD;
+		return potential;
+	}
+
+	private boolean checkPartialSparsityPotential(MMNode sketchArray[]) {
+		boolean potential = true;
+		// ANY input is sparse
+		potential &= Stream.of(sketchArray).anyMatch(node -> node.getSparsityInformation() != null &&
+			node.getSparsityInformation().getAvgSparsity() < NAIVE_THRESHOLD);
+		// ANY matrix multiplication of two inputs is estimated to being sparse using basic average estimator
+		EstimatorBasicAvg estim = new EstimatorBasicAvg();
+		potential &= IntStream.range(1, sketchArray.length).anyMatch(idx -> estim.estim(
+			sketchArray[idx - 1], sketchArray[idx], OpCode.MM).getAvgSparsity() < NAIVE_THRESHOLD);
 		return potential;
 	}
 
@@ -320,18 +410,38 @@ public class SparsityOptimizer {
 		double[] dimsArray = new double[mmChain.size() + 1];
 		MMNode[] sketchArray = new MMNode[mmChain.size()];
 		if(getDimsArray(mmHop, mmChain, dimsArray, ec) && // dimensions are known
-			getInputMatrixCharacteristics(mmChain, sketchArray, ec) && // input sparsity is available
-			checkSparsityPotential(sketchArray)) { // performing sparsity estimation is justified
-			// Step 3: clear the links among Hops within the identified chain
-			clearLinksWithinChain(mmHop, mmOperators);
+			getInputMatrixCharacteristics(mmChain, sketchArray, ec)) { // input sparsity is available
+			if(checkSparsityPotential(sketchArray) || checkPartialSparsityPotential(sketchArray)) { // performing sparsity estimation is justified
+				if(checkPartialSparsityPotential(sketchArray)) {
+					sketchArray = precomputeLeafMMs(sketchArray, mmChain, mmOperators, ec);
+					if(mmChain.size() == 1)
+						return null; // precomputed the entire matrix multiplication chain: nothing left
+				}
 
-			// Step 4: Find the optimal ordering via dynamic programming.
-			int size = mmChain.size();
-			int[][] split = mmChainDPSparse(dimsArray, sketchArray, mmChain.size());
+				// Step 3: clear the links among Hops within the identified chain
+				clearLinksWithinChain(mmHop, mmOperators);
 
-			 // Step 5: Relink the hops using the optimal ordering (split[][]) found from DP.
-			LOG.trace("Optimal Sparse MM Chain:");
-			mmChainRelinkHops(mmOperators.get(0), 0, size - 1, mmChain, mmOperators, new MutableInt(1), split, 1);
+				// Step 4: Find the optimal ordering via dynamic programming.
+				int size = mmChain.size();
+				int[][] split = mmChainDPSparse(dimsArray, sketchArray, mmChain.size());
+
+				// Step 5: Relink the hops using the optimal ordering (split[][]) found from DP.
+				LOG.trace("Optimal Sparse MM Chain:");
+				mmChainRelinkHops(mmOperators.get(0), 0, size - 1, mmChain, mmOperators, new MutableInt(1), split, 1);
+				return null;
+			}
+			else if(Stream.of(sketchArray).allMatch(node -> node.getData() != null)) {
+				long t0 = System.nanoTime();
+				String varname = StatementBlockRewriteRule.createCutVarName(false);
+				DataOp tRead = HopRewriteUtils.createTransientRead(varname, mmHop);
+				MatrixBlock mmChainRes = rComputeMMChain(mmHop, new ArrayList<MatrixBlock>(
+					Stream.of(sketchArray).map(node -> node.getData()).collect(Collectors.toList())));
+				ec.setVariable(varname, ExecutionContext.createMatrixObject(mmChainRes));
+				long t1 = System.nanoTime();
+				LOG.trace("Computed the result of the MM chain directly inside the Sparsity Optimizer in " +
+					((double)(t1 - t0) / 1000000000) + " sec.");
+				return tRead;
+			}
 		}
 		return null;
 	}
@@ -377,7 +487,7 @@ public class SparsityOptimizer {
 
 		//compute cost-optimal chains for increasing chain sizes
 		for(int l = 2; l <= size; l++) { // chain length
-			for(int i = 0; i < size - l + 1; i++) {
+			for(int i = 0; i < size - l + 1; i++) { // all possible sub-chains of length l
 				int j = i + l - 1;
 				// find cost of (i,j)
 				dpMatrix[i][j] = Double.MAX_VALUE;
@@ -387,9 +497,11 @@ public class SparsityOptimizer {
 					MMNode tmp = new MMNode(dpMatrixS[i][k], dpMatrixS[k+1][j], OpCode.MM);
 					_estim.estim(tmp);
 
-					if(tmp.getLeft().getRows() < 0 || tmp.getLeft().getCols() < 0 || tmp.getRight().getRows() < 0 || tmp.getRight().getCols() < 0)
+					if(tmp.getLeft().getRows() < 0 || tmp.getLeft().getCols() < 0 ||
+						tmp.getRight().getRows() < 0 || tmp.getRight().getCols() < 0)
 						throw new DMLRuntimeException("Cardinalities are undefined.");
-					if(tmp.getLeft().getSparsityInformation().getAvgSparsity() < 0 || tmp.getRight().getSparsityInformation().getAvgSparsity() < 0)
+					if(tmp.getLeft().getSparsityInformation().getAvgSparsity() < 0 ||
+						tmp.getRight().getSparsityInformation().getAvgSparsity() < 0)
 						throw new DMLRuntimeException("Sparsities are undefined.");
 					// recursive cost computation
 					double cost = dpMatrix[i][k] + dpMatrix[k + 1][j] +

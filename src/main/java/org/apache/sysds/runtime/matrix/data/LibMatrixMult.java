@@ -1322,9 +1322,9 @@ public class LibMatrixMult
 								bvals, cvals, bix, bix+n, bix+2*n, bix+3*n, cix, bjlen);
 					}
 					else {
-						for( int k=rl; k<rl+kn; k++ )
+						for( int k=bk; k<bkmin; k++ )
 							if( avals[aix+k] != 0 )
-								vectMultiplyAdd(avals[aix+k], b.values(k), cvals, b.pos(k), cix, n);
+								vectMultiplyAdd(avals[aix+k], b.values(k), cvals, b.pos(k, bj), cix, bjlen);
 					}
 				}
 			}
@@ -1419,8 +1419,9 @@ public class LibMatrixMult
 						}
 						else {
 							for( int k = bk; k<bkmin; k++ ) {
-								if( avals[k] != 0 )
-									vectMultiplyAdd( avals[k], b.values(k),
+								double aval = avals[aixi + k - bk];
+								if( aval != 0 )
+									vectMultiplyAdd( aval, b.values(k),
 										cvals, b.pos(k, bj), cixj, bjlen );
 							}
 						}
@@ -3312,10 +3313,10 @@ public class LibMatrixMult
 								}
 								else {
 									for( int k = bk; k<bkmin; k++ ) {
-										double[] avals = a.values(bk);
-										int aix = a.pos(bk, i);
+										double[] avals = a.values(k);
+										int aix = a.pos(k, i);
 										if( avals[aix] != 0 )
-											vectMultiplyAdd( avals[aix], a.values(k),
+											vectMultiplyAdd( avals[aix], avals,
 												cvals, a.pos(k, bj), cixj, bjlen );
 									}
 								}

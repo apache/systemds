@@ -313,6 +313,8 @@ public class LibMatrixAgg {
 					.mapToLong(t -> (long)UtilFunctions.getSafe(t)).sum());
 			}
 			else { //colAgg()/agg()
+				for( Future<Object> t : rtasks )
+					t.get(); //error handling
 				out.copy(((PartialAggTask)tasks.get(0)).getResult(), false); //for init
 				for( int i=1; i<tasks.size(); i++ )
 					aggregateFinalResult(uaop.aggOp, out, ((PartialAggTask)tasks.get(i)).getResult());
@@ -1946,7 +1948,7 @@ public class LibMatrixAgg {
 			final int biu = a.index(ru - 1);
 			for (int bi = bil; bi <= biu; bi++) {
 				int lpos = (bi == bil) ? a.pos(rl) : 0;
-				int len = (bi == biu) ? a.pos(ru - 1) - lpos + n : a.blockSize(bi) * n;
+				int len = (bi == biu) ? a.pos(ru - 1) - lpos + n : a.blockSize(bi) * n - lpos;
 				sum(a.valuesAt(bi), lpos, len, kbuff, kplus);
 			}
 		}
@@ -1959,7 +1961,7 @@ public class LibMatrixAgg {
 		double runningSum = 0.0;
 		for(int bi = bil; bi <= biu; bi++) { // for each block
 			final int lpos = (bi == bil) ? a.pos(rl) : 0;
-			final int len = (bi == biu) ? a.pos(ru - 1) - lpos + n : a.blockSize(bi) * n;
+			final int len = (bi == biu) ? a.pos(ru - 1) - lpos + n : a.blockSize(bi) * n - lpos;
 			final double[] aVals = a.valuesAt(bi); // get all the values
 			for(int i = lpos; i < lpos + len; i++) // all values in the block
 				runningSum += aVals[i];
@@ -2054,7 +2056,7 @@ public class LibMatrixAgg {
 		final int biu = a.index(ru-1);
 		for(int bi=bil; bi<=biu; bi++) {
 			int lpos = (bi==bil) ? a.pos(rl) : 0;
-			int len = (bi==biu) ? a.pos(ru-1)-lpos+n : a.blockSize(bi)*n;
+			int len = (bi==biu) ? a.pos(ru-1)-lpos+n : a.blockSize(bi)*n - lpos;
 			sum(a.valuesAt(bi), lpos, len, kbuff, kplusSq);
 		}
 		c.set(kbuff);
@@ -2265,7 +2267,7 @@ public class LibMatrixAgg {
 		final int biu = a.index(ru-1);
 		for(int bi=bil; bi<=biu; bi++) {
 			int lpos = (bi==bil) ? a.pos(rl) : 0;
-			int len = (bi==biu) ? a.pos(ru-1)-lpos+n : a.blockSize(bi)*n;
+			int len = (bi==biu) ? a.pos(ru-1)-lpos+n : a.blockSize(bi)*n - lpos;
 			tmp = builtin(a.valuesAt(bi), lpos, tmp, len, builtin);
 		}
 		c.set(0, 0, tmp);
@@ -2364,11 +2366,11 @@ public class LibMatrixAgg {
 	{
 		final int bil = a.index(rl);
 		final int biu = a.index(ru-1);
-		int tlen = 0;
+		long tlen = 0;
 		for(int bi=bil; bi<=biu; bi++) {
 			int lpos = (bi==bil) ? a.pos(rl) : 0;
-			int len = (bi==biu) ? a.pos(ru-1)-lpos+n : a.blockSize(bi)*n;
-			mean(a.valuesAt(bi), lpos, len, 0, kbuff, kmean);
+			int len = (bi==biu) ? a.pos(ru-1)-lpos+n : a.blockSize(bi)*n - lpos;
+			mean(a.valuesAt(bi), lpos, len, tlen, kbuff, kmean);
 			tlen += len;
 		}
 		c.set(0, 0, kbuff._sum);
@@ -2434,7 +2436,7 @@ public class LibMatrixAgg {
 		final int biu = a.index(ru-1);
 		for(int bi=bil; bi<=biu; bi++) {
 			int lpos = (bi==bil) ? a.pos(rl) : 0;
-			int len = (bi==biu) ? a.pos(ru-1)-lpos+n : a.blockSize(bi)*n;
+			int len = (bi==biu) ? a.pos(ru-1)-lpos+n : a.blockSize(bi)*n - lpos;
 			var(a.valuesAt(bi), lpos, len, cbuff, cm);
 		}
 		// store results: { var | mean, count, m2 correction, mean correction }
@@ -2513,7 +2515,7 @@ public class LibMatrixAgg {
 		double tmp = 1;
 		for(int bi=bil; bi<=biu; bi++) {
 			int lpos = (bi==bil) ? a.pos(rl) : 0;
-			int len = (bi==biu) ? a.pos(ru-1)-lpos+n : a.blockSize(bi)*n;
+			int len = (bi==biu) ? a.pos(ru-1)-lpos+n : a.blockSize(bi)*n - lpos;
 			tmp *= product( a.valuesAt(bi), lpos, len );
 		}
 		c.set(0, 0, tmp);
@@ -3557,7 +3559,7 @@ public class LibMatrixAgg {
 			c[ ci + aix[i] ] *= a[ i ];
 	}
 
-	private static void mean( double[] a, int ai, final int len, int count, KahanObject kbuff, Mean mean ) {
+	private static void mean( double[] a, int ai, final int len, long count, KahanObject kbuff, Mean mean ) {
 		//delta: (newvalue-buffer._sum)/count
 		for( int i=0; i<len; i++, ai++, count++ )
 			mean.execute2(kbuff, a[ai], count+1);

@@ -1,0 +1,55 @@
+#-------------------------------------------------------------
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+#-------------------------------------------------------------
+
+A = matrix(0.25, 10, 10);
+S = seq(0.01, 0.1, 0.01);
+
+# Distinct intermediates so CSE does not merge them and each unary op has 1 parent
+R1  = sqrt(A + S * 0.11);
+R2  = sin(A + S * 0.12);
+R3  = cos(A + S * 0.13);
+R4  = tan(A + S * 0.14);
+R5  = asin(A + S * 0.15);
+R6  = acos(A + S * 0.16);
+R7  = atan(A + S * 0.17);
+R8  = sinh(A + S * 0.18);
+R9  = cosh(A + S * 0.19);
+R10 = tanh(A + S * 0.20);
+R11 = sign(A - S * 0.21);
+P12 = A + S * 0.22;
+R12 = P12 * (1 - P12); # rewrites to sprop
+P13 = A + S * 0.23;
+R13 = (P13 != 0) * log(P13); # exercises log + nz guard
+
+# NOT (!) on numeric/boolean intermediate
+R14 = !( (A + S * 0.24) > 0.26 );
+
+# ISNA / ISNAN / ISINF on matrix containing NaN and Inf
+M = matrix(1, 10, 10);
+M[1, 1] = 0.0 / 0.0;
+M[2, 2] = 1.0 / 0.0;
+while(FALSE){}
+R15 = is.na(M + 0.01);
+R16 = is.nan(M + 0.02);
+R17 = is.infinite(M + 0.03);
+
+Out = R1 + R2 + R3 + R4 + R5 + R6 + R7 + R8 + R9 + R10 + R11 + R12 + R13 + R14 + R15 + R16 + R17;
+write(Out, $Out);

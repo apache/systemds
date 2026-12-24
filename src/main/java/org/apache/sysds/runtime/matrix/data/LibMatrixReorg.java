@@ -188,6 +188,8 @@ public class LibMatrixReorg {
 		//however, note that with update in-place this would be an invalid optimization
 		if( SHALLOW_COPY_REORG && !in.sparse && !out.sparse && (in.rlen==1 || in.clen==1)  ) {
 			out.denseBlock = DenseBlockFactory.createDenseBlock(in.getDenseBlockValues(), in.clen, in.rlen);
+			in.markShared();
+			out.markShared();
 			return out;
 		}
 		
@@ -2880,6 +2882,8 @@ public class LibMatrixReorg {
 			//we don't need to create a copy, given our copy on write semantics.
 			//however, note that with update in-place this would be an invalid optimization
 			out.denseBlock = DenseBlockFactory.createDenseBlock(in.getDenseBlockValues(), rows, cols);
+			in.markShared();
+			out.markShared();
 			return;
 		}
 		
@@ -3681,10 +3685,16 @@ public class LibMatrixReorg {
 				ret.sparseBlock = in.sparseBlock;
 			else
 				ret.denseBlock = in.denseBlock;
+			in.markShared();
+			ret.markShared();
 		}
 		else if( in.sparse ) //* <- SPARSE
 		{
 			//note: output dense or sparse
+			if( SHALLOW_COPY_REORG ) {
+				in.markShared();
+				ret.markShared();
+			}
 			for( int i=0, cix=0; i<m; i++ )
 				if( flags[i] )
 					ret.appendRow(cix++, in.sparseBlock.get(i), !SHALLOW_COPY_REORG);
@@ -3781,6 +3791,8 @@ public class LibMatrixReorg {
 				ret.sparseBlock = in.sparseBlock;
 			else
 				ret.denseBlock = in.denseBlock;
+			in.markShared();
+			ret.markShared();
 		}
 		else
 		{
@@ -4441,6 +4453,10 @@ public class LibMatrixReorg {
 					System.arraycopy(a.values(_vix[i]), a.pos(_vix[i]), c.values(i), c.pos(i), clen);
 			}
 			else { //SPARSE
+				if( SHALLOW_COPY_REORG ) {
+					_in.markShared();
+					_out.markShared();
+				}
 				for( int i=_rl; i<_ru; i++ )
 					if( !_in.sparseBlock.isEmpty(_vix[i]) )
 						_out.sparseBlock.set(i, _in.sparseBlock.get(_vix[i]),

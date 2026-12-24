@@ -128,6 +128,16 @@ public class LocalVariableMap implements Cloneable
 				return true;
 		return false;
 	}
+
+	public boolean hasOtherReference(String varName, Data d) {
+		for(Entry<String, Data> e : localMap.entrySet()) {
+			Data val = e.getValue();
+			if((val == d && !e.getKey().equals(varName))
+				|| (val instanceof ListObject && ((ListObject) val).contains(d)))
+				return true;
+		}
+		return false;
+	}
 	
 	public void setRegisteredOutputs(HashSet<String> outputs) {
 		this.outputs = outputs;

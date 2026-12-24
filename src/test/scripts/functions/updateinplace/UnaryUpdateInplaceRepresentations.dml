@@ -1,0 +1,47 @@
+#-------------------------------------------------------------
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+#-------------------------------------------------------------
+
+# 1. Large dense block (> PAR_NUMCELL_THRESHOLD2) exercising multi-threaded in-place
+D = matrix(1.7, 256, 256) + seq(1, 256) * 0.001;
+while(FALSE){}
+DR = abs(round(D));
+
+# 2. Sparse matrix (incl. single-element rows) with sparse-safe unary ops
+S = rand(rows=100, cols=100, min=-2.7, max=2.7, sparsity=0.05, seed=42);
+while(FALSE){}
+SR = sqrt(abs(round(S)));
+
+# 3. Empty dense block with sparse-safe unary op
+E = matrix(0, 100, 100);
+while(FALSE){}
+ER = round(E);
+
+# 4. Large dense block (> 4 KB caching threshold) rounding completely to zeros
+Z = matrix(0.3, 100, 100);
+while(FALSE){}
+ZR = round(Z);
+
+Out = rbind(
+	matrix(sum(DR), 1, 1),
+	matrix(sum(SR), 1, 1),
+	matrix(sum(ER), 1, 1),
+	matrix(sum(ZR), 1, 1));
+write(Out, $Out);

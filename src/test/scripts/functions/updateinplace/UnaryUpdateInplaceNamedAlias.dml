@@ -1,0 +1,78 @@
+#-------------------------------------------------------------
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+#-------------------------------------------------------------
+
+applyRound = function(Matrix[Double] M) return (Matrix[Double] R) {
+	R = round(M);
+}
+
+# Case 1: Named variable dead after chained unary ops -> eligible for in-place
+A = matrix(-1.7, 10, 10);
+while(FALSE){}
+B = abs(round(A));
+
+# Case 2: Aliased variable (C = D via cpvar); D is dead after round(D)
+# but C is still live -> hasOtherReference must prevent mutating C
+D = matrix(2.6, 10, 10);
+C = D;
+while(FALSE){}
+E = round(D);
+while(FALSE){}
+
+# Case 3: Flat and nested ListObject aliasing -> must prevent mutating list elements
+F = matrix(3.6, 10, 10);
+L = list(F);
+while(FALSE){}
+G = round(F);
+while(FALSE){}
+
+N = matrix(4.6, 10, 10);
+NL = list(list(N));
+while(FALSE){}
+NR = round(N);
+while(FALSE){}
+
+# Case 4: Function call pins argument via enableCleanup(false) -> H must stay intact
+H = matrix(5.6, 10, 10);
+while(FALSE){}
+HR = applyRound(H);
+while(FALSE){}
+
+# Case 5: copyShallow via reshape -> round(R) must not mutate S
+S = matrix(seq(1, 100) * 0.17, 10, 10);
+R = matrix(S, rows=20, cols=5);
+while(FALSE){}
+RU = round(R);
+while(FALSE){}
+
+innerList = as.list(NL[1]);
+Out = rbind(
+	matrix(sum(B), 1, 1),
+	matrix(sum(C), 1, 1),
+	matrix(sum(E), 1, 1),
+	matrix(sum(G), 1, 1),
+	matrix(sum(as.matrix(L[1])), 1, 1),
+	matrix(sum(NR), 1, 1),
+	matrix(sum(as.matrix(innerList[1])), 1, 1),
+	matrix(sum(H), 1, 1),
+	matrix(sum(HR), 1, 1),
+	matrix(sum(S), 1, 1),
+	matrix(sum(RU), 1, 1));
+write(Out, $Out);

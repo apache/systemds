@@ -146,6 +146,9 @@ public class ProgramRewriter{
 			if(OptimizerUtils.ALLOW_TRANSPOSE_MMCHAIN_REWRITES){
 				_dagRuleSet.add( new RewriteMatrixMultChainOptimizationTranspose()      ); //dependency: cse
 			}
+			if(OptimizerUtils.ALLOW_TRANSPOSE_CHIN_MMCHAIN_REWRITES){
+				_dagRuleSet.add( new RewriteMatrixMultChainOptimizationTransposeChin()	); //dependency: cse
+			}
 			if(ConfigurationManager.getDMLConfig().getBooleanValue(DMLConfig.SPARSITY_REWRITES)) {
 				_dagRuleSet.add( new RewriteMatrixMultChainOptimizationSparse()         );
 			}

@@ -29,7 +29,7 @@ and the quality of the embeddings. The handcrafted features of Scuro are the ref
 | --- | --- | --- | --- | --- |
 | [Chronos-Bolt](https://huggingface.co/amazon/chronos-bolt-tiny) tiny, small | `probe_chronos.py` | time series | 3072, 6144 | Apache-2.0 |
 | [Chronos-3](https://huggingface.co/amazon/chronos-3-tiny) tiny, small | `probe_chronos3.py` | time series | 4608, 9216 | Apache-2.0 |
-| [MOMENT-1](https://huggingface.co/AutonLab/MOMENT-1-small) small | `probe_moment.py` | time series | 6144 | MIT |
+| [MOMENT-1](https://huggingface.co/AutonLab/MOMENT-1-small) small, base | `probe_moment.py` | time series | 6144, 9216 | MIT |
 | [TimesFM 2.5](https://huggingface.co/google/timesfm-2.5-200m-pytorch) | `probe_timesfm.py` | time series | 15360 | Apache-2.0 |
 | [Mantis V2](https://huggingface.co/paris-noah/MantisV2) | `probe_mantis.py` | synthetic time series | 6144 | Apache-2.0 |
 | [ECGFounder](https://huggingface.co/PKUDigitalHealth/ECGFounder) | `probe_ecgfounder.py` | ECG | 1024 | MIT |
@@ -39,10 +39,24 @@ and the quality of the embeddings. The handcrafted features of Scuro are the ref
 100 Hz signals are resampled for them. Moirai is not included, because its weights are only
 for non-commercial use.
 
+The models read the signals in different ways:
+
+| Model | Layers | Max input length | Longer input | 12 leads |
+| --- | --- | --- | --- | --- |
+| Chronos-Bolt tiny, small | 4, 6 | 2048 points | keeps only the last points | one at a time |
+| Chronos-3 tiny, small | 4, 12 | 32768 points | keeps only the last points | together |
+| MOMENT-1 small, base | 8, 12 | 512 points | no error, but trained on 512 | one at a time |
+| TimesFM 2.5 | 20 | 16384 points | keeps only the last points | one at a time |
+| Mantis V2 | 6 | 512 points | error if not a multiple of 32 | one at a time |
+| ECGFounder | 20 | 5000 points (10 s) | no error, but trained on 10 s | together |
+| ECG-FM | 12 | 2500 points (5 s) | no error, but trained on 5 s | together |
+
+If a signal is too long, the probe splits it into windows and averages their embeddings.
+
 ## Environments
 
 The models need different package versions. Create one environment for each row,
-with Python 3.10, torch 2.7.1, `psutil` and `scikit-learn`. For `scuro`, use your Scuro
+with Python 3.10, torch 2.7.1, `psutil` and `scikit-learn`. For `scuro`, use the Scuro
 environment with `wfdb` installed.
 
 | Environment | Install |
@@ -97,23 +111,25 @@ Each probe can also run alone. The probes for Chronos and MOMENT have a `--size`
 ## Results
 
 The macro AUC comes from a logistic regression on the frozen embeddings, trained on folds 1–8
-and scored on fold 9. The runtime is for 100 Hz on a GTX 1660 Ti and depends on the machine.
+and scored on fold 9. The runtimes are for 100 Hz, measured on a GTX 1660 Ti and an i5-9300H.
 
-| Model | Macro AUC 100 Hz | Macro AUC 500 Hz | GPU ms per record |
-| --- | --- | --- | --- |
-| Scuro handcrafted features | 0.831 | 0.834 | - |
-| Chronos-Bolt tiny | 0.836 | 0.846 | 3 |
-| Chronos-Bolt small | 0.851 | 0.858 | 13 |
-| Chronos-3 tiny | 0.848 | 0.840 | 12 |
-| Chronos-3 small | 0.856 | 0.853 | 109 |
-| MOMENT-1 small | 0.888 | 0.884 | 31 |
-| TimesFM 2.5 | 0.815 | 0.852 | 90 |
-| Mantis V2 | 0.886 | 0.897 | 4 |
-| ECGFounder | 0.903 | 0.905 | 3 |
-| ECG-FM | 0.865 | 0.863 | 26 |
+| Model | Macro AUC 100 Hz | Macro AUC 500 Hz | GPU ms per record | CPU ms per record |
+| --- | --- | --- | --- | --- |
+| Scuro handcrafted features | 0.831 | 0.834 | - | 4 |
+| Chronos-Bolt tiny | 0.836 | 0.846 | 3 | 32 |
+| Chronos-Bolt small | 0.851 | 0.858 | 13 | 167 |
+| Chronos-3 tiny | 0.848 | 0.840 | 12 | 143 |
+| Chronos-3 small | 0.856 | 0.853 | 109 | 1089 |
+| MOMENT-1 small | 0.888 | 0.884 | 31 | 406 |
+| MOMENT-1 base | 0.889 | 0.885 | 141 | 1516 |
+| TimesFM 2.5 | 0.815 | 0.852 | 90 | 907 |
+| Mantis V2 | 0.886 | 0.897 | 4 | 51 |
+| ECGFounder | 0.903 | 0.905 | 3 | 24 |
+| ECG-FM | 0.865 | 0.863 | 26 | 335 |
 
-ECGFounder has the best score. Mantis V2 is the best choice of the general models, because it
-is close to MOMENT and much faster. Small differences of about 0.01 can be random. ECG-FM was
-also pretrained on PTB-XL, so its score can be too high.
+ECGFounder has the best score. Of the general models, Mantis V2 is close to MOMENT and much
+faster. Small differences of about 0.01 can be random. ECG-FM was also pretrained on PTB-XL,
+so its score can be too high.
 
-The other values, for example the memory and the CPU runtime, are in `results.csv` after a run.
+With a batch size of 32, all models used less than 4 GB of GPU memory and less than 7 GB of
+memory on the CPU. The exact values are in `results.csv` after a run.

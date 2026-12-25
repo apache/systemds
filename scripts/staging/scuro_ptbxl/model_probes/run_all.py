@@ -37,6 +37,7 @@ PROBES = [
     ("chronos-3-tiny", "chronos", ["probe_chronos3.py", "--size", "tiny"]),
     ("chronos-3-small", "chronos", ["probe_chronos3.py", "--size", "small"]),
     ("MOMENT-1-small", "moment", ["probe_moment.py", "--size", "small"]),
+    ("MOMENT-1-base", "moment", ["probe_moment.py", "--size", "base"]),
     ("timesfm-2.5-200m", "timesfm", ["probe_timesfm.py"]),
     ("MantisV2", "mantis", ["probe_mantis.py"]),
     ("ecgfounder", "ecg", ["probe_ecgfounder.py"]),

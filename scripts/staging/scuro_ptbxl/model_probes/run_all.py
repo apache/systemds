@@ -128,6 +128,8 @@ def main():
             path = os.path.join(out, f"{model}_{device}.json")
             run(command + extra, model, device, path)
             merge(out)
+    # also when every probe was skipped
+    merge(out)
 
 
 if __name__ == "__main__":

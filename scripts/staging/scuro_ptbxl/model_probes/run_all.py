@@ -76,8 +76,11 @@ def run(command, model, device, path):
 def merge(out):
     rows = []
     for model, _, _ in PROBES:
+        found = []
         for device in ("cuda", "cpu"):
-            rows += read_rows(os.path.join(out, f"{model}_{device}.json"))
+            found += read_rows(os.path.join(out, f"{model}_{device}.json"))
+        # a model without results stays in the table
+        rows += found or [{"model": model, "status": "not_run"}]
     path = os.path.join(out, "results.csv")
     with open(path, "w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, COLUMNS, restval="")

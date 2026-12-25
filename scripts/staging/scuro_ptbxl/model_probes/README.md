@@ -25,18 +25,19 @@ and the quality of the embeddings. The handcrafted features of Scuro are the ref
 
 ## Models
 
-| Model | Script | Trained on | License |
-| --- | --- | --- | --- |
-| [Chronos-Bolt](https://huggingface.co/amazon/chronos-bolt-tiny) tiny, small | `probe_chronos.py` | time series | Apache-2.0 |
-| [Chronos-3](https://huggingface.co/amazon/chronos-3-tiny) tiny | `probe_chronos3.py` | time series | Apache-2.0 |
-| [MOMENT-1](https://huggingface.co/AutonLab/MOMENT-1-small) small | `probe_moment.py` | time series | MIT |
-| [TimesFM 2.5](https://huggingface.co/google/timesfm-2.5-200m-pytorch) | `probe_timesfm.py` | time series | Apache-2.0 |
-| [Mantis V2](https://huggingface.co/paris-noah/MantisV2) | `probe_mantis.py` | synthetic time series | Apache-2.0 |
-| [ECGFounder](https://huggingface.co/PKUDigitalHealth/ECGFounder) | `probe_ecgfounder.py` | ECG | MIT |
-| [ECG-FM](https://huggingface.co/wanglab/ecg-fm) | `probe_ecgfm.py` | ECG, including PTB-XL and MIMIC-IV | MIT |
+| Model | Script | Trained on | Embedding size | License |
+| --- | --- | --- | --- | --- |
+| [Chronos-Bolt](https://huggingface.co/amazon/chronos-bolt-tiny) tiny, small | `probe_chronos.py` | time series | 3072, 6144 | Apache-2.0 |
+| [Chronos-3](https://huggingface.co/amazon/chronos-3-tiny) tiny | `probe_chronos3.py` | time series | 4608 | Apache-2.0 |
+| [MOMENT-1](https://huggingface.co/AutonLab/MOMENT-1-small) small | `probe_moment.py` | time series | 6144 | MIT |
+| [TimesFM 2.5](https://huggingface.co/google/timesfm-2.5-200m-pytorch) | `probe_timesfm.py` | time series | 15360 | Apache-2.0 |
+| [Mantis V2](https://huggingface.co/paris-noah/MantisV2) | `probe_mantis.py` | synthetic time series | 6144 | Apache-2.0 |
+| [ECGFounder](https://huggingface.co/PKUDigitalHealth/ECGFounder) | `probe_ecgfounder.py` | ECG | 1024 | MIT |
+| [ECG-FM](https://huggingface.co/wanglab/ecg-fm) | `probe_ecgfm.py` | ECG, including PTB-XL and MIMIC-IV | 768 | MIT |
 
-`probe_scuro.py` computes the handcrafted features. Moirai is not included, because its
-weights are only for non-commercial use.
+`probe_scuro.py` computes the handcrafted features. ECGFounder and ECG-FM expect 500 Hz, so
+100 Hz signals are resampled for them. Moirai is not included, because its weights are only
+for non-commercial use.
 
 ## Environments
 
@@ -55,12 +56,12 @@ environment with `wfdb` installed.
 ```bash
 git clone https://github.com/PKUDigitalHealth/ECGFounder && git -C ECGFounder checkout 04edac7
 git clone https://github.com/Jwoo5/fairseq-signals && git -C fairseq-signals checkout 6ffdec7
-mkdir fairseq-signals/fairseq_signals/examples
 READTHEDOCS=1 pip install ./fairseq-signals "transformers<5"
 ```
 
-`READTHEDOCS=1` skips a C++ build that is not needed here, and the `mkdir` avoids a symlink
-error on Windows. Loading the two ECG checkpoints can run code, so only use the official files.
+`READTHEDOCS=1` skips a C++ build that is not needed here. On Windows, create the empty folder
+`fairseq-signals/fairseq_signals/examples` before the install. Loading the two ECG checkpoints
+can run code, so only use the official files.
 
 ## Running the Scripts
 
@@ -88,32 +89,30 @@ fold 9, at 100 Hz and 500 Hz. Fold 10 is not used.
 
 **`run_all.py`** runs all probes and writes one row per model, sampling rate and device to
 `results.csv`. If a model fails, the row contains the error. Models without an entry in
-`envs.json` are skipped. Use `--only` to run single models.
+`envs.json` have the status `not_run`. Use `--only` to run single models, and a new `--out`
+folder for a different sample.
 
 Each probe can also run alone. The probes for Chronos and MOMENT have a `--size` option.
 
 ## Results
 
 The macro AUC comes from a logistic regression on the frozen embeddings, trained on folds 1–8
-and scored on fold 9. All values are for 100 Hz / 500 Hz, and the runtime is per record.
-They were measured on a laptop with a GTX 1660 Ti (6 GB) and an i5-9300H.
+and scored on fold 9. The runtime is for 100 Hz on a GTX 1660 Ti and depends on the machine.
 
-| Model | Macro AUC | HYP AUC | GPU ms | CPU ms | GPU MB |
-| --- | --- | --- | --- | --- | --- |
-| Scuro handcrafted features | 0.831 / 0.834 | 0.854 / 0.849 | - | 4.1 / 11.1 | - |
-| Chronos-Bolt tiny | 0.836 / 0.846 | 0.742 / 0.751 | 2.9 / 19.5 | 31.9 / 218.3 | 339 / 642 |
-| Chronos-Bolt small | 0.851 / 0.858 | 0.769 / 0.772 | 13.4 / 100.9 | 167.2 / 944.0 | 776 / 1373 |
-| Chronos-3 tiny | 0.848 / 0.840 | 0.773 / 0.761 | 12.1 / 66.9 | 143.5 / 767.0 | 311 / 1071 |
-| MOMENT-1 small | 0.888 / 0.884 | 0.791 / 0.810 | 31.1 / 215.4 | 405.8 / 1981.9 | 768 / 768 |
-| TimesFM 2.5 | 0.815 / 0.852 | 0.699 / 0.754 | 90.0 / 519.2 | 907.4 / 4766.1 | 1433 / 3559 |
-| Mantis V2 | 0.886 / 0.897 | 0.859 / 0.869 | 3.6 / 20.6 | 51.1 / 255.6 | 812 / 812 |
-| ECGFounder | 0.903 / 0.905 | 0.844 / 0.856 | 3.0 / 3.1 | 24.1 / 23.4 | 236 / 242 |
-| ECG-FM | 0.865 / 0.863 | 0.777 / 0.782 | 26.5 / 32.8 | 335.3 / 327.4 | 733 / 733 |
+| Model | Macro AUC 100 Hz | Macro AUC 500 Hz | GPU ms per record |
+| --- | --- | --- | --- |
+| Scuro handcrafted features | 0.831 | 0.834 | - |
+| Chronos-Bolt tiny | 0.836 | 0.846 | 3 |
+| Chronos-Bolt small | 0.851 | 0.858 | 13 |
+| Chronos-3 tiny | 0.848 | 0.840 | 12 |
+| MOMENT-1 small | 0.888 | 0.884 | 31 |
+| TimesFM 2.5 | 0.815 | 0.852 | 90 |
+| Mantis V2 | 0.886 | 0.897 | 4 |
+| ECGFounder | 0.903 | 0.905 | 3 |
+| ECG-FM | 0.865 | 0.863 | 26 |
 
-ECGFounder has the best score and is also fast. Mantis V2 is the best choice of the general
-models. Its score is close to MOMENT, but it is about 8 times faster. Differences below 0.01
-are not meaningful, because fold 9 is too small for that.
+ECGFounder has the best score. Mantis V2 is the best choice of the general models, because it
+is close to MOMENT and much faster. Small differences of about 0.01 can be random. ECG-FM was
+also pretrained on PTB-XL, so its score can be too high.
 
-Chronos-Bolt, MOMENT, TimesFM and ECG-FM normalize each lead, so the amplitude is lost.
-Their HYP AUC is lower than with the handcrafted features. ECG-FM was also pretrained on
-PTB-XL, so its score can be too high.
+The other values, for example the memory and the CPU runtime, are in `results.csv` after a run.

@@ -35,6 +35,7 @@ PROBES = [
     ("chronos-bolt-tiny", "chronos", ["probe_chronos.py", "--size", "tiny"]),
     ("chronos-bolt-small", "chronos", ["probe_chronos.py", "--size", "small"]),
     ("chronos-3-tiny", "chronos", ["probe_chronos3.py", "--size", "tiny"]),
+    ("chronos-3-small", "chronos", ["probe_chronos3.py", "--size", "small"]),
     ("MOMENT-1-small", "moment", ["probe_moment.py", "--size", "small"]),
     ("timesfm-2.5-200m", "timesfm", ["probe_timesfm.py"]),
     ("MantisV2", "mantis", ["probe_mantis.py"]),

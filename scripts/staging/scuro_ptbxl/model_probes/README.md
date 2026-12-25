@@ -28,7 +28,7 @@ and the quality of the embeddings. The handcrafted features of Scuro are the ref
 | Model | Script | Trained on | Embedding size | License |
 | --- | --- | --- | --- | --- |
 | [Chronos-Bolt](https://huggingface.co/amazon/chronos-bolt-tiny) tiny, small | `probe_chronos.py` | time series | 3072, 6144 | Apache-2.0 |
-| [Chronos-3](https://huggingface.co/amazon/chronos-3-tiny) tiny | `probe_chronos3.py` | time series | 4608 | Apache-2.0 |
+| [Chronos-3](https://huggingface.co/amazon/chronos-3-tiny) tiny, small | `probe_chronos3.py` | time series | 4608, 9216 | Apache-2.0 |
 | [MOMENT-1](https://huggingface.co/AutonLab/MOMENT-1-small) small | `probe_moment.py` | time series | 6144 | MIT |
 | [TimesFM 2.5](https://huggingface.co/google/timesfm-2.5-200m-pytorch) | `probe_timesfm.py` | time series | 15360 | Apache-2.0 |
 | [Mantis V2](https://huggingface.co/paris-noah/MantisV2) | `probe_mantis.py` | synthetic time series | 6144 | Apache-2.0 |
@@ -105,6 +105,7 @@ and scored on fold 9. The runtime is for 100 Hz on a GTX 1660 Ti and depends on 
 | Chronos-Bolt tiny | 0.836 | 0.846 | 3 |
 | Chronos-Bolt small | 0.851 | 0.858 | 13 |
 | Chronos-3 tiny | 0.848 | 0.840 | 12 |
+| Chronos-3 small | 0.856 | 0.853 | 109 |
 | MOMENT-1 small | 0.888 | 0.884 | 31 |
 | TimesFM 2.5 | 0.815 | 0.852 | 90 |
 | Mantis V2 | 0.886 | 0.897 | 4 |

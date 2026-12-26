@@ -1497,13 +1497,12 @@ public class LibMatrixReorg {
 		final int m = in.rlen;
 		final int n = in.clen;
 		final int m2 = out.rlen;
-		final int n2 = out.clen;
 		final int ennz2 = (int) (in.nonZeros/m2); 
 		final DenseBlock a = in.getDenseBlock();
 
 		final SparseRowVector[] rows = new SparseRowVector[m2];
 		for(int j = 0; j < m2; j++)
-			rows[j] = new SparseRowVector(ennz2, n2);
+			rows[j] = new SparseRowVector(ennz2);
 
 		if(k <= 1)
 			transposeDenseToSparseMMRange(a, rows, 0, m, 0, n);
@@ -1539,13 +1538,46 @@ public class LibMatrixReorg {
 			for(int bj = cl; bj < cu; bj += blocksizeJ) {
 				final int bjmin = Math.min(bj + blocksizeJ, cu);
 				// core transpose operation
-				for(int i = bi; i < bimin; i++) {
-					final double[] avals = a.values(i);
-					final int aix = a.pos(i);
-					for(int j = bj; j < bjmin; j++)
-						rows[j].append(i, avals[aix + j]);
-				}
+				if(a.numRows() >= rows.length && a.isContiguous(bi, bimin - 1))
+					transposeTileByColumns(a, rows, bi, bimin, bj, bjmin);
+				else
+					transposeTileByRows(a, rows, bi, bimin, bj, bjmin);
 			}
+		}
+	}
+
+	private static void transposeTileByRows(DenseBlock a, SparseRowVector[] rows, int rl, int ru, int cl, int cu) {
+		for(int i = rl; i < ru; i++) {
+			final double[] avals = a.values(i);
+			final int aix = a.pos(i);
+			for(int j = cl; j < cu; j++)
+				rows[j].append(i, avals[aix + j]);
+		}
+	}
+
+	private static void transposeTileByColumns(DenseBlock a, SparseRowVector[] rows, int rl, int ru, int cl, int cu) {
+		final double[] avals = a.values(rl);
+		for(int j = cl; j < cu; j++)
+			appendColumn(avals, a.pos(rl, j), rows.length, rows[j], rl, ru);
+	}
+
+	private static void appendColumn(double[] avals, int aix, int n, SparseRowVector row, int rl, int ru) {
+		int pos = row.size();
+		if(pos + (ru - rl) <= row.capacity()) {
+			// always write but only advance on non-zeros, to avoid branch mispredictions
+			final double[] vals = row.values();
+			final int[] ix = row.indexes();
+			for(int i = rl; i < ru; i++, aix += n) {
+				final double v = avals[aix];
+				vals[pos] = v;
+				ix[pos] = i;
+				pos += (v != 0) ? 1 : 0;
+			}
+			row.setSize(pos);
+		}
+		else {
+			for(int i = rl; i < ru; i++, aix += n)
+				row.append(i, avals[aix]);
 		}
 	}
 

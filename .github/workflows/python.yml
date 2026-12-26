@@ -115,7 +115,7 @@ jobs:
           scikit-learn \
           requests \
           pandas \
-          unittest-parallel \
+          "unittest-parallel<1.9" \
           coverage
 
     - name: Build Python Package

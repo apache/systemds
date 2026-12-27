@@ -52,7 +52,7 @@ public class TransposePerf {
 	private static final int[][] SHAPES = {{1000, 1000}, {2000, 2000}, {3000, 3000}, //
 		{4000000, 1}, {2000000, 2}, {400000, 10}, {200000, 20}, //
 		{1, 4000000}, {2, 2000000}, {10, 400000}, {20, 200000}};
-	private static final double[] SPARSITIES = {0.5, 0.4, 0.3, 0.2, 0.1, 0.05, 0.01, 0.001, 0.0001};
+	private static final double[] SPARSITIES = {0.5, 0.4, 0.3, 0.2, 0.1, 0.05, 0.01, 0.001, 0.0001, 0.00001};
 	private static final Mode[] MODES = {Mode.DENSE_DENSE, Mode.DENSE_SPARSE, Mode.SPARSE_DENSE};
 
 	private final int reps;

@@ -292,12 +292,20 @@ public class LibMatrixReorg {
 			ArrayList<TransposeTask> tasks = new ArrayList<>();
 			boolean allowReturnBlock = out.sparse && in.sparse 
 				&& in.rlen >= in.clen && cnt == null && !in.isUltraSparse(false);
-			boolean row = (in.sparse || in.rlen >= in.clen)
-				&& (!out.sparse || allowReturnBlock) && !in.isUltraSparse(false);
+			// split by rows or columns
+			final boolean row;
+			if(in.sparse && out.sparse)
+				row = allowReturnBlock;
+			else if(in.sparse)
+				row = in.rlen >= 8 * k; // at least one block of 8 rows per thread
+			else
+				row = in.rlen >= in.clen;
 			int len = row ? in.rlen : in.clen;
-			int blklen = (int) (Math.ceil((double) len / k));
-			blklen += (!out.sparse && (blklen % 8) != 0) ? 8 - blklen % 8 : 0;
-			blklen = (in.sparse) ? Math.max(blklen, 32) : blklen;
+			int blklen = (int) Math.ceil((double) len / k);
+			if(out.sparse)
+				blklen = Math.max(blklen, 32); // at least 32 rows or columns per thread
+			else
+				blklen = UtilFunctions.roundToNext(blklen, 8);
 
 			for(int i = 0; i < k & i * blklen < len; i++)
 				tasks.add(new TransposeTask(in, out, row, i * blklen, Math.min((i + 1) * blklen, len), cnt, allowReturnBlock));
@@ -1863,12 +1871,12 @@ public class LibMatrixReorg {
 		}
 	}
 
-	private final static void fillSkip(int bi, int bimin, SparseBlockCSR a, int cl, int[] ix){
+	private final static void fillSkip(int bi, int bimin, SparseBlock a, int cl, int[] ix){
 		// fill the skip boundaries.
 		for(int i = bi; i < bimin; i++) {
-				int j = a.posFIndexGTE(i, cl);
-				ix[i - bi] = (j >= 0) ? j : a.size(i);
-			}
+			int j = a.isEmpty(i) ? 0 : a.posFIndexGTE(i, cl);
+			ix[i - bi] = (j >= 0) ? j : a.size(i);
+		}
 	}
 
 	private final static void transposeSparseToSparseCSRMultiCol(final MatrixBlock in, final MatrixBlock out,
@@ -1955,7 +1963,6 @@ public class LibMatrixReorg {
 
 	private static void transposeSparseToDense(MatrixBlock in, MatrixBlock out, int rl, int ru, int cl, int cu) {
 		final int m = in.rlen;
-		final int n = in.clen;
 		
 		SparseBlock a = in.getSparseBlock();
 		DenseBlock c = out.getDenseBlock();
@@ -1981,10 +1988,14 @@ public class LibMatrixReorg {
 			
 			//blocked execution
 			for( int bi = rl; bi<ru; bi+=blocksizeI ) {
-				Arrays.fill(ix, 0);
+				//find column starting positions
 				int bimin = Math.min(bi+blocksizeI, ru);
-				for( int bj = 0; bj<n; bj+=blocksizeJ ) {
-					int bjmin = Math.min(bj+blocksizeJ, n);
+				if( cl > 0 )
+					fillSkip(bi, bimin, a, cl, ix);
+				else
+					Arrays.fill(ix, 0);
+				for( int bj = cl; bj<cu; bj+=blocksizeJ ) {
+					int bjmin = Math.min(bj+blocksizeJ, cu);
 					//core transpose operation
 					for( int i=bi, iix=0; i<bimin; i++, iix++ ) {
 						if( a.isEmpty(i) ) continue;

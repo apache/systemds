@@ -19,9 +19,7 @@ limitations under the License.
 
 # Model Probes
 
-The scripts in this folder test pretrained models on the ECG signals of PTB-XL.
-Each probe loads one model, embeds the same records, and measures the runtime, the memory
-and the quality of the embeddings. The handcrafted features of Scuro are the reference.
+The scripts in this folder test pretrained models on the ECG signals of PTB-XL. Each probe loads one model, embeds the same records, and measures the runtime, the memory and the quality of the embeddings. The handcrafted features of Scuro are the reference.
 
 ## Models
 
@@ -35,9 +33,7 @@ and the quality of the embeddings. The handcrafted features of Scuro are the ref
 | [ECGFounder](https://huggingface.co/PKUDigitalHealth/ECGFounder) | `probe_ecgfounder.py` | ECG | 1024 | MIT |
 | [ECG-FM](https://huggingface.co/wanglab/ecg-fm) | `probe_ecgfm.py` | ECG, including PTB-XL and MIMIC-IV | 768 | MIT |
 
-`probe_scuro.py` computes the handcrafted features. ECGFounder and ECG-FM expect 500 Hz, so
-100 Hz signals are resampled for them. Moirai is not included, because its weights are only
-for non-commercial use.
+`probe_scuro.py` computes the handcrafted features. ECGFounder and ECG-FM expect 500 Hz, so 100 Hz signals are resampled for them.
 
 The models read the signals in different ways:
 
@@ -55,9 +51,7 @@ If a signal is too long, the probe splits it into windows and averages their emb
 
 ## Environments
 
-The models need different package versions. Create one environment for each row,
-with Python 3.10, torch 2.7.1, `psutil` and `scikit-learn`. For `scuro`, use the Scuro
-environment with `wfdb` installed.
+The models need different package versions. Create one environment for each row, with Python 3.10, torch 2.7.1, `psutil` and `scikit-learn`. For `scuro`, use the Scuro environment with `wfdb` installed.
 
 | Environment | Install |
 | --- | --- |
@@ -73,9 +67,8 @@ git clone https://github.com/Jwoo5/fairseq-signals && git -C fairseq-signals che
 READTHEDOCS=1 pip install ./fairseq-signals "transformers<5"
 ```
 
-`READTHEDOCS=1` skips a C++ build that is not needed here. On Windows, create the empty folder
-`fairseq-signals/fairseq_signals/examples` before the install. Loading the two ECG checkpoints
-can run code, so only use the official files.
+`READTHEDOCS=1` skips the C++ build, which we don't need for these probes.
+Loading the two ECG checkpoints can run code, so only use the official files.
 
 ## Running the Scripts
 
@@ -98,20 +91,17 @@ python run_all.py --sample ~/data/ptb-xl-probes --out ~/data/ptb-xl-probes/resul
     --envs envs.json --device cuda
 ```
 
-**`prepare_sample.py`** saves 1,000 records from folds 1–8 and the 2,146 labeled records of
-fold 9, at 100 Hz and 500 Hz. Fold 10 is not used.
+**`prepare_sample.py`** saves 1,000 records from folds 1–8 and the 2,146 labeled records of fold 9, at 100 Hz and 500 Hz. Fold 10 is not used.
 
-**`run_all.py`** runs all probes and writes one row per model, sampling rate and device to
-`results.csv`. If a model fails, the row contains the error. Models without an entry in
-`envs.json` have the status `not_run`. Use `--only` to run single models, and a new `--out`
-folder for a different sample.
+**`run_all.py`** runs all probes and writes one row per model, sampling rate and device to `results.csv`. If a model fails, the row contains the error. Models without an entry in `envs.json` have the status `not_run`. Use `--only` to run single models, and a new `--out` folder for a different sample.
 
 Each probe can also run alone. The probes for Chronos and MOMENT have a `--size` option.
 
 ## Results
 
-The macro AUC comes from a logistic regression on the frozen embeddings, trained on folds 1–8
-and scored on fold 9. The runtimes are for 100 Hz, measured on a GTX 1660 Ti and an i5-9300H.
+Each probe trains one logistic regression model for each of the five diagnostic classes. It uses frozen embeddings from 1,000 records sampled from folds 1–8. The macro AUC is the average of the five AUC scores on fold 9.
+
+The table shows the average time to extract an embedding for one 100 Hz recording. We measured GPU runtimes on a GTX 1660 Ti and CPU runtimes on an i5-9300H.
 
 | Model | Macro AUC 100 Hz | Macro AUC 500 Hz | GPU ms per record | CPU ms per record |
 | --- | --- | --- | --- | --- |
@@ -127,9 +117,8 @@ and scored on fold 9. The runtimes are for 100 Hz, measured on a GTX 1660 Ti and
 | ECGFounder | 0.903 | 0.905 | 3 | 24 |
 | ECG-FM | 0.865 | 0.863 | 26 | 335 |
 
-ECGFounder has the best score. Of the general models, Mantis V2 is close to MOMENT and much
-faster. Small differences of about 0.01 can be random. ECG-FM was also pretrained on PTB-XL,
-so its score can be too high.
+ECGFounder has the highest macro AUC at both sampling rates. Among the general-purpose models, Mantis V2 scores close to MOMENT and is much faster. Small differences of around 0.01 may be due to random variation.
 
-With a batch size of 32, all models used less than 4 GB of GPU memory and less than 7 GB of
-memory on the CPU. The exact values are in `results.csv` after a run.
+ECG-FM was pretrained on data that included PTB-XL. It may score higher on fold 9 than on data from new patients.
+
+After a run, you can find the full results, including peak GPU and CPU memory usage, in `results.csv`.

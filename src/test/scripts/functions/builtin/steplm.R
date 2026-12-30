@@ -87,7 +87,7 @@ y = as.matrix(readMM(paste(args[1], "B.mtx", sep = "")))
 
 # forward selection strategy: start from one feature and iteratively add features while AIC improves
 # backward elimination strategy: start from all features and iteratively remove features while AIC improves
-dir = args[3];
+backward = as.logical(args[3]);
 stop = 0;
 
 print("BEGIN STEPWISE LINEAR REGRESSION SCRIPT");
@@ -99,7 +99,7 @@ m_orig = ncol(X_orig);
 
 # BEGIN STEPWISE LINEAR REGRESSION
 
-if (dir == "forward") {
+if (!backward) {
   continue = TRUE;
   columns_fixed = matrix(0, 1, m_orig);
   columns_fixed_ordered = matrix(0, 1, 1);
@@ -281,7 +281,7 @@ if (dir == "forward") {
     writeMM(as(Selected[1], "CsparseMatrix"), paste(args[2], "S", sep = ""));
   }
 
-} else if (dir == "backward") {
+} else { # backward
 
   # Represent each feature as a separate model term for backward elimination
   df = data.frame(X_orig, y)
@@ -312,6 +312,4 @@ if (dir == "forward") {
   writeMM(as(C, "CsparseMatrix"), paste(args[2], "C", sep = ""))
   writeMM(as(S, "CsparseMatrix"), paste(args[2], "S", sep = ""))
 
-} else {
-  stop("Error: unsupported stepwise regression direction. Please use forward or backward.")
 }

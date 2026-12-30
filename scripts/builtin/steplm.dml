@@ -50,7 +50,7 @@
 # tol      Tolerance threshold to train until achieved
 # maxi     Maximum iterations 0 means until tolerance is reached
 # verbose  Indicator for verbose debug output
-# dir      Direction of the feature selection, forward (default) or backward
+# backward Indicator for the direction of the feature selection, forward (FALSE) or backward (TRUE)
 # ------------------------------------------------------------------------------------------
 #
 # OUTPUT:
@@ -61,13 +61,11 @@
 # -----------------------------------------------------------------------------------------------
 
 m_steplm = function(Matrix[Double] X, Matrix[Double] y, Integer icpt = 0,
-  Double reg = 1e-7, Double tol = 1e-7, Integer maxi = 0, Boolean verbose = TRUE, String dir = "forward")
+  Double reg = 1e-7, Double tol = 1e-7, Integer maxi = 0, Boolean verbose = TRUE, Boolean backward = FALSE)
   return(Matrix[Double] B, Matrix[Double] S)
 {
   if( icpt!=0 & icpt!=1 & icpt!=2 )
     stop("Invalid steplm invocation with icpt="+icpt+" (valid values: 0,1,2).");
-  if (dir != "forward" & dir != "backward")
-    stop("Invalid steplm invocation with dir=" + dir + " (valid values: forward, backward).");
 
   # forward: start with no features and iteratively add features while AIC improves
   # backward: start with all features and iteratively drop features while AIC improves
@@ -88,10 +86,10 @@ m_steplm = function(Matrix[Double] X, Matrix[Double] y, Integer icpt = 0,
   if(verbose)
     print("Best AIC without any features: " + AIC_best_orig);
 
-  if (dir == "forward") {
-    [X_global, S] = steplm_forward(X, y, AIC_best_orig, thr, icpt, reg, tol, maxi, verbose);
-  } else {
+  if (backward) {
     [X_global, S] = steplm_backward(X, y, AIC_best_orig, thr, icpt, reg, tol, maxi, verbose);
+  } else {
+    [X_global, S] = steplm_forward(X, y, AIC_best_orig, thr, icpt, reg, tol, maxi, verbose);
   }
   if (as.scalar(S[1, 1]) == 0) {
     B = matrix(0, m_orig, 1);

@@ -46,67 +46,67 @@ public class BuiltinSTEPLmTest extends AutomatedTestBase
 
 	@Test
 	public void testLmMatrixDenseCPlm() {
-		runSTEPLmTest(false, 10, 3, ExecType.CP, "forward");
+		runSTEPLmTest(false, 10, 3, ExecType.CP, false);
 	}
 
 	@Test
 	public void testLmMatrixSparseCPlm() {
-		runSTEPLmTest(true, 10, 3, ExecType.CP, "forward");
+		runSTEPLmTest(true, 10, 3, ExecType.CP, false);
 	}
 
 	@Test
 	public void testLmMatrixDenseSPlm() {
-		runSTEPLmTest(false, 10, 3, ExecType.SPARK, "forward");
+		runSTEPLmTest(false, 10, 3, ExecType.SPARK, false);
 	}
 
 	@Test
 	public void testLmMatrixSparseSPlm() {
-		runSTEPLmTest(true, 10, 3, ExecType.SPARK, "forward");
+		runSTEPLmTest(true, 10, 3, ExecType.SPARK, false);
 	}
 	
 	@Test
 	public void testLmMatrixDenseCPlm2() {
-		runSTEPLmTest(false, 100, 3, ExecType.CP, "forward");
+		runSTEPLmTest(false, 100, 3, ExecType.CP, false);
 	}
 
 	@Test
 	public void testLmMatrixSparseCPlm2() {
-		runSTEPLmTest(true, 100, 3, ExecType.CP, "forward");
+		runSTEPLmTest(true, 100, 3, ExecType.CP, false);
 	}
 
 	@Test
 	public void testLmMatrixDenseCPlmBackward() {
-		runSTEPLmTest(false, 100, 3, ExecType.CP, "backward");
+		runSTEPLmTest(false, 100, 3, ExecType.CP, true);
 	}
 
 	@Test
 	public void testLmMatrixSparseCPlmBackward() {
-		runSTEPLmTest(true, 100, 3, ExecType.CP, "backward");
+		runSTEPLmTest(true, 100, 3, ExecType.CP, true);
 	}
 
 	@Test
 	public void testLmMatrixDenseSPlmBackward() {
-		runSTEPLmTest(false, 100, 3, ExecType.SPARK, "backward");
+		runSTEPLmTest(false, 100, 3, ExecType.SPARK, true);
 	}
 
 	@Test
 	public void testLmMatrixSparseSPlmBackward() {
-		runSTEPLmTest(true, 100, 3, ExecType.SPARK, "backward");
+		runSTEPLmTest(true, 100, 3, ExecType.SPARK, true);
 	}
 
 	// Backward selection retains all features.
 	@Test
 	public void testLmMatrixKeepAllFeaturesBackward() {
-		runSTEPLmTest(false, 10, 3, ExecType.CP, "backward");
+		runSTEPLmTest(false, 10, 3, ExecType.CP, true);
 	}
 
 	// Backward selection retains only the third feature.
 	@Test
 	public void testLmMatrixPartialEliminationBackward() {
-		runSTEPLmTest(false, 50, 3, ExecType.CP, "backward");
+		runSTEPLmTest(false, 50, 3, ExecType.CP, true);
 	}
 
-	private void runSTEPLmTest(boolean sparse, int rows, int cols, ExecType instType, String direction) {
+	private void runSTEPLmTest(boolean sparse, int rows, int cols, ExecType instType, boolean backward) {
 		ExecMode platformOld = setExecMode(instType);
 		String dml_test_name = TEST_NAME;
 
@@ -117,9 +117,9 @@ public class BuiltinSTEPLmTest extends AutomatedTestBase
 			String HOME = SCRIPT_DIR + TEST_DIR;
 
 			fullDMLScriptName = HOME + dml_test_name + ".dml";
-			programArgs = new String[]{"-args", input("A"), input("B"), output("C"), output("S"), direction};
+			programArgs = new String[]{"-args", input("A"), input("B"), output("C"), output("S"), Boolean.toString(backward).toUpperCase()};
 			fullRScriptName = HOME + TEST_NAME + ".R";
-			rCmd = "Rscript" + " " + fullRScriptName + " " + inputDir() + " " + expectedDir() + " " + direction;
+			rCmd = "Rscript" + " " + fullRScriptName + " " + inputDir() + " " + expectedDir() + " " + Boolean.toString(backward).toUpperCase();
 
 			//generate actual dataset
 			double[][] A = getRandomMatrix(rows, cols, 0, 1, sparsity, 7);

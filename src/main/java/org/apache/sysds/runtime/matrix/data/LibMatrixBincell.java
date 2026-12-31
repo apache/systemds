@@ -33,11 +33,13 @@ import org.apache.commons.logging.LogFactory;
 import org.apache.sysds.hops.OptimizerUtils;
 import org.apache.sysds.runtime.DMLRuntimeException;
 import org.apache.sysds.runtime.data.DenseBlock;
+import org.apache.sysds.runtime.data.DenseBlockFP64DEDUP;
 import org.apache.sysds.runtime.data.SparseBlock;
 import org.apache.sysds.runtime.data.SparseBlockCSR;
 import org.apache.sysds.runtime.data.SparseBlockFactory;
 import org.apache.sysds.runtime.data.SparseBlockMCSR;
 import org.apache.sysds.runtime.data.SparseRow;
+import org.apache.sysds.runtime.data.SparseRowScalar;
 import org.apache.sysds.runtime.data.SparseRowVector;
 import org.apache.sysds.runtime.functionobjects.And;
 import org.apache.sysds.runtime.functionobjects.Builtin;
@@ -103,13 +105,18 @@ public class LibMatrixBincell {
 	///////////////////////////////////
 	
 	public static MatrixBlock uncellOp(MatrixBlock m1, MatrixBlock ret, UnaryOperator op) {
-		
-		if(!m1.sparse && !m1.isEmptyBlock(false) 
-			&& op.getNumThreads() > 1 && m1.getLength() > PAR_NUMCELL_THRESHOLD2  ) {
+		if(op.isInplace() && m1.isInSparseFormat() && op.sparseSafe) {
+			uncellOpInPlaceSparse(m1, op);
+			return m1;
+		}
+
+		if(!m1.sparse && !m1.isEmptyBlock(false)
+			&& op.getNumThreads() > 1 && m1.getLength() > PAR_NUMCELL_THRESHOLD2
+			&& m1.getNumRows() > 1) {
 			//note: we apply multi-threading in a best-effort manner here
 			//only for expensive operators such as exp, log, sigmoid, because
 			//otherwise allocation, read and write anyway dominates
-			if (!op.isInplace() || m1.isEmpty())
+			if (!op.isInplace() || m1.isEmpty() || m1.getDenseBlock() instanceof DenseBlockFP64DEDUP)
 				ret.allocateDenseBlock(false);
 			else
 				ret = m1;
@@ -137,7 +144,8 @@ public class LibMatrixBincell {
 			}
 		}
 		else {
-			if (op.isInplace() && !m1.isInSparseFormat() )
+			if (op.isInplace() && !m1.isInSparseFormat()
+				&& !(m1.getDenseBlock() instanceof DenseBlockFP64DEDUP))
 				ret = m1;
 			
 			//default execute unary operations
@@ -149,6 +157,76 @@ public class LibMatrixBincell {
 			ret.recomputeNonZeros();
 		}
 		return ret;
+	}
+
+	private static void uncellOpInPlaceSparse(MatrixBlock block, UnaryOperator op) {
+		if(!op.sparseSafe)
+			throw new DMLRuntimeException(
+				"Unary operation is not sparse-safe: " + op.fn);
+
+		SparseBlock sparse = block.getSparseBlock();
+
+		if(sparse == null || block.isEmptyBlock(false)) {
+			block.setNonZeros(0);
+			return;
+		}
+
+		if(!(sparse instanceof SparseBlockMCSR)) {
+			block.setSparseBlock(
+				SparseBlockFactory.copySparseBlock(
+					SparseBlock.Type.MCSR, sparse, false));
+			sparse = block.getSparseBlock();
+		}
+
+		long nnz = 0;
+
+		for(int r = 0; r < block.getNumRows(); r++) {
+			if(sparse.isEmpty(r))
+				continue;
+
+			SparseRow sr = sparse.get(r);
+			if(sr instanceof SparseRowVector) {
+				SparseRowVector srv = (SparseRowVector) sr;
+				int size = srv.size();
+				int[] indexes = srv.indexes();
+				double[] values = srv.values();
+				int newSize = 0;
+				for(int j = 0; j < size; j++) {
+					double value = op.fn.execute(values[j]);
+					if(value != 0) {
+						indexes[newSize] = indexes[j];
+						values[newSize] = value;
+						newSize++;
+					}
+				}
+				srv.setSize(newSize);
+				nnz += newSize;
+			}
+			else if(sr instanceof SparseRowScalar) {
+				SparseRowScalar srs = (SparseRowScalar) sr;
+				double value = op.fn.execute(srs.getValue());
+				srs.set(srs.getIndex(), value);
+				if(value != 0)
+					nnz++;
+			}
+			else {
+				int pos = sparse.pos(r);
+				int size = sparse.size(r);
+				int[] indexes = sparse.indexes(r);
+				double[] values = sparse.values(r);
+				SparseRowVector row = new SparseRowVector(size);
+				for(int j = pos; j < pos + size; j++) {
+					double value = op.fn.execute(values[j]);
+					if(value != 0) {
+						row.append(indexes[j], value);
+						nnz++;
+					}
+				}
+				sparse.set(r, row, false);
+			}
+		}
+
+		block.setNonZeros(nnz);
 	}
 	
 	public static MatrixBlock bincellOpScalar(MatrixBlock m1, MatrixBlock ret, ScalarOperator op, int k) {

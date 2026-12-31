@@ -138,8 +138,23 @@ public class Unary extends Lop
 			|| op==OpOp1.FLOOR
 			|| op==OpOp1.CEIL
 			|| op==OpOp1.SIGMOID
-			|| op==OpOp1.POW2
-			|| op==OpOp1.MULT2;
+			|| op==OpOp1.SQRT
+			|| op==OpOp1.SIN
+			|| op==OpOp1.COS
+			|| op==OpOp1.TAN
+			|| op==OpOp1.ASIN
+			|| op==OpOp1.ACOS
+			|| op==OpOp1.ATAN
+			|| op==OpOp1.SINH
+			|| op==OpOp1.COSH
+			|| op==OpOp1.TANH
+			|| op==OpOp1.SIGN
+			|| op==OpOp1.SPROP
+			|| op==OpOp1.LOG_NZ
+			|| op==OpOp1.NOT
+			|| op==OpOp1.ISNA
+			|| op==OpOp1.ISNAN
+			|| op==OpOp1.ISINF;
 	}
 
 	private void appendFedOut(StringBuilder sb){

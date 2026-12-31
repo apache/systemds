@@ -38,6 +38,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -162,6 +163,96 @@ public class MatrixBlock extends MatrixValue implements CacheBlock<MatrixBlock>,
 	
 	//sparse-block-specific attributes (allocation only)
 	protected int estimatedNNzsPerRow = -1;
+
+	//physical reference count across CacheableData and LineageCache holders.
+	//IN_PLACE_LOCKED (-1) denotes an exclusive in-place mutation lock upgraded atomically from 1.
+	//SHARED_BIT is sticky: once the block had >1 holder or aliased storage via copyShallow,
+	//untracked holders (soft cache, buffer pool) may still reference it after decRef.
+	private static final int IN_PLACE_LOCKED = -1;
+	private static final int SHARED_BIT = 1 << 30;
+	private static final int COUNT_MASK = SHARED_BIT - 1;
+	private final transient AtomicInteger _refCount = new AtomicInteger(0);
+
+	public int incRef() {
+		while(true) {
+			int cur = _refCount.get();
+			if(cur >= 0) {
+				int count = cur & COUNT_MASK;
+				int next = (count + 1) | (cur & SHARED_BIT) | (count >= 1 ? SHARED_BIT : 0);
+				if(_refCount.compareAndSet(cur, next))
+					return count + 1;
+			}
+			else {
+				waitForInPlaceUnlock();
+			}
+		}
+	}
+
+	public int decRef() {
+		while(true) {
+			int cur = _refCount.get();
+			if(cur >= 0) {
+				int count = cur & COUNT_MASK;
+				if(count == 0)
+					return 0;
+				int next = (count - 1) | (cur & SHARED_BIT);
+				if(_refCount.compareAndSet(cur, next))
+					return count - 1;
+			}
+			else {
+				waitForInPlaceUnlock();
+			}
+		}
+	}
+
+	public int getRefCount() {
+		int cur = _refCount.get();
+		return cur < 0 ? cur : (cur & COUNT_MASK);
+	}
+
+	public boolean isShared() {
+		int cur = _refCount.get();
+		return cur >= 0 && (cur & SHARED_BIT) != 0;
+	}
+
+	public void markShared() {
+		while(true) {
+			int cur = _refCount.get();
+			if(cur >= 0) {
+				if((cur & SHARED_BIT) != 0 || _refCount.compareAndSet(cur, cur | SHARED_BIT))
+					return;
+			}
+			else {
+				waitForInPlaceUnlock();
+			}
+		}
+	}
+
+	public boolean tryAcquireInPlaceLock() {
+		return _refCount.compareAndSet(1, IN_PLACE_LOCKED);
+	}
+
+	public void releaseInPlaceLock() {
+		synchronized(_refCount) {
+			if(!_refCount.compareAndSet(IN_PLACE_LOCKED, 1))
+				throw new DMLRuntimeException("Invalid MatrixBlock in-place lock state: " + _refCount.get());
+			_refCount.notifyAll();
+		}
+	}
+
+	private void waitForInPlaceUnlock() {
+		synchronized(_refCount) {
+			while(_refCount.get() == IN_PLACE_LOCKED) {
+				try {
+					_refCount.wait();
+				}
+				catch(InterruptedException e) {
+					Thread.currentThread().interrupt();
+					throw new DMLRuntimeException("Interrupted while waiting for MatrixBlock in-place lock.", e);
+				}
+			}
+		}
+	}
 	
 	////////
 	// Matrix Constructors
@@ -1605,6 +1696,10 @@ public class MatrixBlock extends MatrixValue implements CacheBlock<MatrixBlock>,
 		estimatedNNzsPerRow = that.estimatedNNzsPerRow;
 		denseBlock = that.denseBlock;
 		sparseBlock = that.sparseBlock;
+		if(denseBlock != null || sparseBlock != null) {
+			markShared();
+			that.markShared();
+		}
 		return this;
 	}
 	

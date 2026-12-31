@@ -413,6 +413,9 @@ public class Recompiler {
 		Hop.resetVisitStatus(hops);
 		rSetMaxParallelism(hops, maxK);
 		
+		if( sb != null && !pred )
+			UnaryOp.markInPlaceNamedInputs(sb, hops);
+
 		// construct lops
 		ArrayList<Lop> lops = new ArrayList<>(hops.size());
 		for( Hop hopRoot : hops ){

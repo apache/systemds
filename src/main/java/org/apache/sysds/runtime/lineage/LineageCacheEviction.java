@@ -98,6 +98,7 @@ public class LineageCacheEviction
 
 	private static void removeEntry(Map<LineageItem, LineageCacheEntry> cache, LineageCacheEntry e, boolean updateSpace) {
 		if (cache.remove(e._key) != null) {
+			e.clearMBRef();
 			if (updateSpace)
 				updateSize(e.getSize(), false);
 		}

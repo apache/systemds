@@ -434,6 +434,7 @@ public class DMLTranslator
 		else {
 			if (sb.getHops() == null)
 				sb.setHops(new ArrayList<Hop>());
+			UnaryOp.markInPlaceNamedInputs(sb);
 			ArrayList<Lop> lops = new ArrayList<>();
 			for (Hop hop : sb.getHops())
 				lops.add(hop.constructLops());

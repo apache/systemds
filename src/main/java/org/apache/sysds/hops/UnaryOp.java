@@ -20,6 +20,10 @@
 package org.apache.sysds.hops;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 
 import org.apache.commons.lang3.NotImplementedException;
 import org.apache.sysds.api.DMLScript;
@@ -27,6 +31,7 @@ import org.apache.sysds.common.Types.AggOp;
 import org.apache.sysds.common.Types.DataType;
 import org.apache.sysds.common.Types.ExecType;
 import org.apache.sysds.common.Types.OpOp1;
+import org.apache.sysds.common.Types.OpOpData;
 import org.apache.sysds.common.Types.ValueType;
 import org.apache.sysds.hops.rewrite.HopRewriteUtils;
 import org.apache.sysds.lops.Checkpoint;
@@ -41,6 +46,7 @@ import org.apache.sysds.lops.PickByCount;
 import org.apache.sysds.lops.SortKeys;
 import org.apache.sysds.lops.Unary;
 import org.apache.sysds.lops.UnaryCP;
+import org.apache.sysds.parser.StatementBlock;
 import org.apache.sysds.runtime.matrix.data.MatrixBlock;
 import org.apache.sysds.runtime.meta.DataCharacteristics;
 import org.apache.sysds.runtime.meta.MatrixCharacteristics;
@@ -58,6 +64,7 @@ public class UnaryOp extends MultiThreadedHop
 	private static final boolean ALLOW_CUMAGG_CACHING = false;
 	
 	private OpOp1 _op = null;
+	private boolean _allowInPlaceInput = false;
 	
 	private UnaryOp() {
 		//default constructor for clone
@@ -167,7 +174,9 @@ public class UnaryOp extends MultiThreadedHop
 						}
 						else {// default unary
 							final boolean inplace = OptimizerUtils.ALLOW_UNARY_UPDATE_IN_PLACE &&
-								input.getParent().size() == 1 && (!(input instanceof DataOp) || !((DataOp) input).isRead());
+								et == ExecType.CP &&
+								input.getParent().size() == 1 &&
+								(!(input instanceof DataOp) || !((DataOp) input).isRead() || _allowInPlaceInput);
 
 							ret = new Unary(input.constructLops(), _op, getDataType(), getValueType(), et, k, inplace);
 						}
@@ -610,8 +619,76 @@ public class UnaryOp extends MultiThreadedHop
 		
 		//copy specific attributes
 		ret._op = _op;
+		ret._allowInPlaceInput = _allowInPlaceInput;
 		
 		return ret;
+	}
+
+	/**
+	 * Marks UnaryOps whose TRANSIENTREAD input is dead after this statement block
+	 * (or overwritten within it) and has no other consumers in the block.
+	 *
+	 * @param sb statement block whose Hop DAG is about to be compiled to Lops
+	 */
+	public static void markInPlaceNamedInputs(StatementBlock sb) {
+		if(sb != null)
+			markInPlaceNamedInputs(sb, sb.getHops());
+	}
+
+	public static void markInPlaceNamedInputs(StatementBlock sb, ArrayList<Hop> hops) {
+		if(!OptimizerUtils.ALLOW_UNARY_UPDATE_IN_PLACE || sb == null
+			|| hops == null || sb.liveOut() == null)
+			return;
+
+		Set<String> overwritten = new HashSet<>();
+		for(Hop root : hops) {
+			if(root instanceof DataOp && ((DataOp) root).getOp() == OpOpData.TRANSIENTWRITE)
+				overwritten.add(root.getName());
+		}
+
+		Map<String, Integer> readConsumers = new HashMap<>();
+		Set<Long> visited = new HashSet<>();
+		for(Hop root : hops)
+			rCountTransientReadConsumers(root, readConsumers, visited);
+
+		visited.clear();
+		for(Hop root : hops)
+			rMarkInPlaceNamedInputs(root, sb, overwritten, readConsumers, visited);
+	}
+
+	private static void rCountTransientReadConsumers(Hop hop, Map<String, Integer> readConsumers, Set<Long> visited) {
+		if(!visited.add(hop.getHopID()))
+			return;
+		for(Hop in : hop.getInput())
+			rCountTransientReadConsumers(in, readConsumers, visited);
+
+		if(hop instanceof DataOp && ((DataOp) hop).getOp() == OpOpData.TRANSIENTREAD)
+			readConsumers.merge(hop.getName(), hop.getParent().size(), Integer::sum);
+	}
+
+	private static void rMarkInPlaceNamedInputs(Hop hop, StatementBlock sb,
+		Set<String> overwritten, Map<String, Integer> readConsumers, Set<Long> visited)
+	{
+		if(!visited.add(hop.getHopID()))
+			return;
+		for(Hop in : hop.getInput())
+			rMarkInPlaceNamedInputs(in, sb, overwritten, readConsumers, visited);
+
+		if(hop instanceof UnaryOp) {
+			UnaryOp uop = (UnaryOp) hop;
+			uop._allowInPlaceInput = false;
+			if(!uop.getInput().isEmpty()) {
+				Hop in = uop.getInput().get(0);
+				if(in instanceof DataOp && ((DataOp) in).getOp() == OpOpData.TRANSIENTREAD
+					&& in.getParent().size() == 1
+					&& readConsumers.getOrDefault(in.getName(), 0) == 1)
+				{
+					String name = in.getName();
+					uop._allowInPlaceInput = !sb.liveOut().containsVariable(name)
+						|| overwritten.contains(name);
+				}
+			}
+		}
 	}
 	
 	@Override

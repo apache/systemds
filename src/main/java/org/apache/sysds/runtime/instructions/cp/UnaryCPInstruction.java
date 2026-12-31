@@ -19,6 +19,8 @@
 
 package org.apache.sysds.runtime.instructions.cp;
 
+import org.apache.sysds.runtime.functionobjects.Not;
+import org.apache.sysds.common.Opcodes;
 import org.apache.sysds.common.Types;
 import org.apache.sysds.common.Types.DataType;
 import org.apache.sysds.common.Types.ValueType;
@@ -60,11 +62,16 @@ public abstract class UnaryCPInstruction extends ComputationCPInstruction {
 			opcode = parts[0];
 			in.split(parts[1]);
 			out.split(parts[2]);
-			func = Builtin.getBuiltinFnObject(opcode);
+			func = opcode.equals(Opcodes.NOT.toString()) ? Not.getNotFnObject() : Builtin.getBuiltinFnObject(opcode);
 			Types.OpOp1 op_type = Types.OpOp1.valueOfByOpcode(opcode);
 			if( Unary.isMultiThreadedOp(op_type)){
 				UnaryOperator op = new UnaryOperator(func, Integer.parseInt(parts[3]),Boolean.parseBoolean(parts[4]));
-				return new UnaryMatrixCPInstruction(op, in, out, opcode, str);
+				if(in.getDataType() == DataType.SCALAR)
+					return new UnaryScalarCPInstruction(op, in, out, opcode, str);
+				else if(in.getDataType() == DataType.FRAME)
+					return new UnaryFrameCPInstruction(op, in, out, opcode, str);
+				else
+					return new UnaryMatrixCPInstruction(op, in, out, opcode, str);
 			}
 			else
 				return new UnaryScalarCPInstruction(null, in, out, opcode, str);

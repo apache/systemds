@@ -172,6 +172,72 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 	/** Container object that holds the actual data. */
 	protected T _data = null;
 
+	/** Whether updateStatusPinned(true) was recorded on acquireRead before upgrading in-place. */
+	private boolean _inPlacePinned = false;
+
+	protected synchronized void setData(T newData) {
+		if(_data == newData)
+			return;
+		if(_data instanceof MatrixBlock)
+			((MatrixBlock) _data).decRef();
+		_data = newData;
+		if(_data instanceof MatrixBlock)
+			((MatrixBlock) _data).incRef();
+	}
+
+	/**
+	 * Atomically upgrades an active read lock on this CacheableData to an exclusive
+	 * modify lock and acquires the underlying MatrixBlock in-place lock, if and only if
+	 * this thread is the sole reader, cleanup is enabled, and no other physical holders exist.
+	 *
+	 * @return true if exclusive in-place access was acquired; false otherwise
+	 */
+	public synchronized boolean tryUpgradeReadToInPlace() {
+		if(_cacheStatus != CacheStatus.READ || _numReadThreads != 1
+			|| !isCleanupEnabled() || !(_data instanceof MatrixBlock))
+			return false;
+		MatrixBlock mb = (MatrixBlock) _data;
+		if(!mb.tryAcquireInPlaceLock())
+			return false;
+		_inPlacePinned = !isBelowCachingThreshold();
+		_numReadThreads = 0;
+		setModify();
+		setDirty(true);
+		return true;
+	}
+
+	/**
+	 * Releases an exclusive in-place lock acquired via {@link #tryUpgradeReadToInPlace()}.
+	 * When {@code detachData} is true, the underlying data is detached atomically without
+	 * writing it to the buffer pool.
+	 *
+	 * @param detachData true to detach and clear this CacheableData atomically
+	 */
+	public void releaseInPlace(boolean detachData) {
+		boolean wasPinned = releaseInPlaceIntern(detachData);
+		if(wasPinned)
+			updateStatusPinned(false);
+	}
+
+	private synchronized boolean releaseInPlaceIntern(boolean detachData) {
+		boolean wasPinned = _inPlacePinned;
+		_inPlacePinned = false;
+		if(_data instanceof MatrixBlock)
+			((MatrixBlock) _data).releaseInPlaceLock();
+		if(detachData) {
+			if(OptimizerUtils.isUMMEnabled())
+				UnifiedMemoryManager.unpin(this);
+			//CACHED (not EMPTY) so that clearData frees stale buffer pool entries
+			if(isModify())
+				setCached();
+			clearData();
+		}
+		else {
+			releaseIntern();
+		}
+		return wasPinned;
+	}
+
 	/**
 	 * Object that holds the metadata associated with the matrix, which
 	 * includes: 1) Matrix dimensions, if available 2) Number of non-zeros, if
@@ -621,7 +687,7 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 		if( _data==null && ( isEmpty(true) || hasValidLineage() )) {
 			try {
 				if( hasValidLineage() ) {
-					_data = reconstructByLineage(getCacheLineage());
+					setData(reconstructByLineage(getCacheLineage()));
 					_requiresLocalWrite = false;
 					if( DMLScript.STATISTICS )
 						CacheStatistics.incrementLinHits();
@@ -629,7 +695,7 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 				else if( isFederatedExcept(FType.BROADCAST)
 					|| (isFederated(FType.BROADCAST) && !HDFSTool.existsFileOnHDFS(_hdfsFileName)
 						&& getRDDHandle() == null) ) {
-					_data = readBlobFromFederated(_fedMapping);
+					setData(readBlobFromFederated(_fedMapping));
 
 					//mark for initial local write despite read operation
 					_requiresLocalWrite = false;
@@ -637,7 +703,7 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 				else if( hasStreamHandle() ) {
 					OOCStream<IndexedMatrixValue> stream = getStreamHandle();
 					stream.start();
-					_data = readBlobFromStream(stream);
+					setData(readBlobFromStream(stream));
 				}
 				else if( getRDDHandle()==null || getRDDHandle().allowsShortCircuitRead() ) {
 					if( DMLScript.STATISTICS )
@@ -648,7 +714,7 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 						throw new DMLRuntimeException("Cannot read matrix for empty filename.");
 					
 					//read cacheable data from hdfs
-					_data = readBlobFromHDFS( _hdfsFileName );
+					setData(readBlobFromHDFS( _hdfsFileName ));
 					
 					//mark for initial local write despite read operation
 					_requiresLocalWrite = false;
@@ -656,7 +722,7 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 				else {
 					//read matrix from rdd (incl execute pending rdd operations)
 					MutableBoolean writeStatus = new MutableBoolean();
-					_data = readBlobFromRDD( getRDDHandle(), writeStatus );
+					setData(readBlobFromRDD( getRDDHandle(), writeStatus ));
 					
 					//mark for initial local write (prevent repeated execution of rdd operations)
 					_requiresLocalWrite = !writeStatus.booleanValue();
@@ -731,7 +797,8 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 		//set references to new data
 		if (newData == null)
 			throw new DMLRuntimeException("acquireModify with empty cache block.");
-		return _data = newData;
+		setData(newData);
+		return _data;
 	}
 	
 	/**
@@ -807,7 +874,7 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 			
 			//create cache
 			createCache();
-			_data = null;
+			setData(null);
 		}
 	}
 	
@@ -841,7 +908,7 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 			freeEvictedBlob();
 
 		// clear the in-memory data
-		_data = null;
+		setData(null);
 		clearCache();
 		setCacheLineage(null);
 		
@@ -971,11 +1038,11 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 					//note: for large rdd outputs, we compile dedicated writespinstructions (no need to handle this here) 
 					try {
 						if( getRDDHandle()==null || getRDDHandle().allowsShortCircuitRead() )
-							_data = readBlobFromHDFS( _hdfsFileName );
+							setData(readBlobFromHDFS( _hdfsFileName ));
 						else if( getRDDHandle() != null )
-							_data = readBlobFromRDD( getRDDHandle(), new MutableBoolean() );
+							setData(readBlobFromRDD( getRDDHandle(), new MutableBoolean() ));
 						else if(!federatedWrite)
-							_data = readBlobFromFederated( getFedMapping() );
+							setData(readBlobFromFederated( getFedMapping() ));
 						setDirty(false);
 						refreshMetaData(); //e.g., after unknown csv read
 					}
@@ -1088,7 +1155,7 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 			throw new DMLRuntimeException(cacheFilePathAndName + " : Cannot restore on top of existing in-memory data.");
 
 		try {
-			_data = readBlobFromCache(cacheFilePathAndName);
+			setData(readBlobFromCache(cacheFilePathAndName));
 		}
 		catch (IOException e) {
 			throw new DMLRuntimeException(cacheFilePathAndName + " : Restore failed.", e);	
@@ -1433,7 +1500,7 @@ public abstract class CacheableData<T extends CacheBlock<?>> extends Data
 	 */
 	protected void getCache() {
 		if( _cache != null ) {
-			_data = _cache.get();
+			setData(_cache.get());
 		}
 	}
 	

@@ -208,7 +208,12 @@ public class OptimizerUtils
 	 * Enables a DPSize inspired algorithm rewrite for MMChain with transposes
 	 */
 	public static boolean ALLOW_NEW_MMCHAIN_REWRITE = false;
-	
+
+	/**
+	 * Enables DAG mmchain optimization.
+	 */
+	public static boolean ALLOW_DAG_MMCHAIN_REWRITES = false;
+
 	/**
 	 * Enables a specific hop dag rewrite that splits hop dags after csv persistent reads with 
 	 * unknown size in order to allow for recompile.

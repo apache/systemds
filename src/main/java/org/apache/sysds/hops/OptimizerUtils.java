@@ -205,6 +205,11 @@ public class OptimizerUtils
 	public static boolean ALLOW_TRANSPOSE_MMCHAIN_REWRITES = false;
 
 	/**
+	 * Enables transpose mmchain optimization using the CHIN kernel.
+	 */
+	public static boolean ALLOW_TRANSPOSE_CHIN_MMCHAIN_REWRITES = false;
+
+	/**
 	 * Enables a DPSize inspired algorithm rewrite for MMChain with transposes
 	 */
 	public static boolean ALLOW_NEW_MMCHAIN_REWRITE = false;

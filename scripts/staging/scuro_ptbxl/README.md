@@ -41,7 +41,8 @@ mv ptb-xl-a-large-publicly-available-electrocardiography-dataset-1.0.3 ptb-xl
 scripts/staging/scuro_ptbxl/
 ├── load_ptbxl.py       # example for loading ECG signals into Scuro
 ├── ptbxl_index.py      # record paths, labels, folds and subsets
-└── sanity_check.py     # checks the loaded signals against the downloaded data
+├── sanity_check.py     # checks the loaded signals against the downloaded data
+└── model_probes/       # compares pretrained models on PTB-XL
 
 ptb-xl/
 ├── ptbxl_database.csv  # one row per ECG, with patient ID, SCP codes, fold and record paths

@@ -38,6 +38,10 @@ public class EstimatorBasicAvg extends SparsityEstimator
 		return outSparsity;
 	}
 
+	public ScalarSparsity estim(MMNode lhs, MMNode rhs, OpCode op) {
+		return estimIntern(estim(lhs), estim(rhs), op);
+	}
+
 	public double approximateMatrixMultChain(MMNode[] inputNodes) {
 		SparsityInformation tmp = inputNodes[0].getSparsityInformation();
 		int r = tmp.getNumRows();
